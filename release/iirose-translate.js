@@ -5,7 +5,6 @@
   const VERSION = '0.1.0';
   const VERSION_CODE = 1;          // 官方规范要求：数字版本号，每次发布递增 1
   try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
-  try { window.__IIROSE_TRANSLATE_INITED__ = true; } catch (e) { }
   if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
 
   const STORE_KEY = 'iirose_translate_v1';
@@ -1007,18 +1006,36 @@
 
   /* ---- 启动 ---- */
   function boot() {
+    if (!document.body) {
+      // 页面重建期间 readyState 可能已是 complete，body 还没回来
+      try {
+        const ob = new MutationObserver(() => {
+          if (!document.body) return;
+          ob.disconnect();
+          boot();
+        });
+        ob.observe(document, { childList: true, subtree: true });
+      } catch (e) { noteError('等 body', e); }
+      return;
+    }
     try {
       loadStore();
       buildUi();
-      startObserver();
-      rescanAll();
-      try {
-        window.addEventListener('resize', onResize);
-        window.addEventListener('orientationchange', onResize);
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
-      } catch (e) { }
-      log('v' + VERSION + ' 已加载（母语 ' + store.conf.target + '，源 ' + store.conf.provider + '，存储 ' + storageLabel() + '）');
-    } catch (e) { noteError('启动', e); }
+    } catch (e) {
+      // 让 loader 能重试：不能留下指向失败实例的 API
+      if (window.__IIROSE_TRANSLATE__ === api) { try { delete window.__IIROSE_TRANSLATE__; } catch (_) { window.__IIROSE_TRANSLATE__ = undefined; } }
+      noteError('启动', e);
+      throw e;
+    }
+    try { window.__IIROSE_TRANSLATE_INITED__ = true; } catch (e) { }
+    try { startObserver(); } catch (e) { noteError('观察者', e); }
+    try { rescanAll(); } catch (e) { noteError('首轮扫描', e); }
+    try {
+      window.addEventListener('resize', onResize);
+      window.addEventListener('orientationchange', onResize);
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
+    } catch (e) { }
+    log('v' + VERSION + ' 已加载（母语 ' + store.conf.target + '，源 ' + store.conf.provider + '，存储 ' + storageLabel() + '）');
   }
 
   function whenReady() {
@@ -1054,7 +1071,8 @@
     return out;
   }
 
-  window.__IIROSE_TRANSLATE__ = {
+  let api = null;
+  api = window.__IIROSE_TRANSLATE__ = {
     version: VERSION,
     storageMode: storageMode,
     get conf() { return store.conf; },

@@ -1,4 +1,4 @@
-/*! 翻译 loader v2.0 */
+/*! 翻译 loader v2.1 */
 (function () {
   'use strict';
 
@@ -74,7 +74,7 @@
     try {
       if (window.fetch) {
         fetch(url, { cache: 'no-store', credentials: 'omit' })
-          .then(function (r) { return r.text(); })
+          .then(function (r) { return r.ok ? r.text() : null; })
           .then(function (t) { finish(t); })
           .catch(function () { finish(null); });
         return;
@@ -148,14 +148,28 @@
   }
 
   /* 注入 */
-  function inject(url, next, onOk) {
+  function inject(url, next) {
     var s = document.createElement('script');
     s.async = true;
     s.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now();
-    s.onload = function () { if (onOk) onOk(s.src); };
-    s.onerror = function () {
-      try { console.warn('[翻译/loader] 加载失败：' + s.src); } catch (e) { }
+    function failed(reason) {
+      try { console.warn('[翻译/loader] ' + reason + '：' + s.src); } catch (e) { }
       if (next) next();
+    }
+    // 空响应和脚本语法错误也会触发 load，不能用探测到的版本代替实际注册结果。
+    function verify() {
+      var api = window.__IIROSE_TRANSLATE__;
+      if (!api || !api.version) return failed('主脚本未注册');
+      STATE.chosen = url;
+      STATE.loaded = s.src;
+      report((window.__IIROSE_TRANSLATE_INITED__ ? '主脚本已就绪' : '主脚本已注册，等待初始化')
+        + '：v' + api.version + '（来源 ' + s.src + '）');
+    }
+    s.onerror = function () { failed('加载失败'); };
+    s.onload = function () {
+      if (document.readyState === 'loading' && window.__IIROSE_TRANSLATE__) {
+        document.addEventListener('DOMContentLoaded', verify, { once: true });
+      } else verify();
     };
     (document.head || document.documentElement).appendChild(s);
   }
@@ -170,7 +184,7 @@
     var tried = 0;
     function tryNext() {
       if (tried >= list.length) {
-        report('所有地址都加载失败（网络被拦或 CDN 不可达）。可临时改用直连地址：' + list[0] + '?v=' + Date.now());
+        report('所有地址都加载失败，请检查网络响应和主脚本报错');
         return;
       }
       inject(list[tried++], tryNext);
@@ -202,10 +216,8 @@
       }
       STATE.chosen = best.url;
       report('选用 v' + best.ver + ' ← ' + best.url + (tag ? '（GitHub 最新 tag ' + tag + '）' : ''));
-      inject(best.url, function () { fallbackRun(list); }, function (src) {
-        STATE.loaded = src;
-        var got = (window.__IIROSE_TRANSLATE__ && window.__IIROSE_TRANSLATE__.version) || best.ver;
-        report('主脚本已就绪：v' + got + '（来源 ' + src + '）');
+      inject(best.url, function () {
+        fallbackRun(list.filter(function (url) { return url !== best.url; }));
       });
     }
   }
@@ -213,13 +225,7 @@
   if (pinned || !onJsd) {
     // 本地/钉版本：不探测，直接取
     STATE.mode = pinned ? 'pinned' : 'direct';
-    inject(base + MAIN, null, function (src) {
-      STATE.chosen = base + MAIN;
-      STATE.loaded = src;
-      report('主脚本已就绪：v'
-        + ((window.__IIROSE_TRANSLATE__ && window.__IIROSE_TRANSLATE__.version) || '?')
-        + '（来源 ' + src + '）');
-    });
+    inject(base + MAIN, null);
   } else {
     discoverTag(function (tag) { run(buildCandidates(tag), tag); });
   }
