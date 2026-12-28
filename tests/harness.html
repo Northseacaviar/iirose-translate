@@ -146,6 +146,20 @@ async function run() {
   ok(l.getAttribute('data-iirose-tr') === 'ok', '译文行应有 ok 标记');
   ok(l.className === 'iirose-tr-line', '译文行类名不对：' + l.className);
 
+  /* 2b. 一条 .msg 里多条正文：各自翻译、各自挂译文，不合并 */
+  var grp = document.createElement('div');
+  grp.className = 'msg'; grp.id = 'r-group';
+  grp.innerHTML = '<div class="wrap"><div class="roomChatContentBox"><div class="room_chat_content"><div class="chatContentHolder">First thing</div></div></div><div class="roomChatContentBox"><div class="room_chat_content"><div class="chatContentHolder">Second thing</div></div></div></div>';
+  document.getElementById('msgHolder').appendChild(grp);
+  await waitFor(function () {
+    var bs = grp.querySelectorAll('.roomChatContentBox');
+    return bs.length === 2 && bs[0].nextSibling && bs[0].nextSibling.className === 'iirose-tr-line' &&
+      bs[1].nextSibling && bs[1].nextSibling.className === 'iirose-tr-line';
+  }, 5000, '同框两条消息各自译文');
+  var gbs = grp.querySelectorAll('.roomChatContentBox');
+  ok(/译:First thing/.test(gbs[0].nextSibling.textContent) && !/Second/.test(gbs[0].nextSibling.textContent), '第一条应只有自己的译文：' + gbs[0].nextSibling.textContent);
+  ok(/译:Second thing/.test(gbs[1].nextSibling.textContent) && !/First/.test(gbs[1].nextSibling.textContent), '第二条应只有自己的译文：' + gbs[1].nextSibling.textContent);
+
   /* 3. 新消息（MutationObserver）自动翻 */
   var before = callsOf('api.mymemory.translated.net').length;
   var newRow = addMsg('r-new', 'Good morning everyone');

@@ -1,9 +1,9 @@
-/*! 消息翻译 v0.1.1 */
+/*! 消息翻译 v0.1.2 */
 (function () {
   'use strict';
 
-  const VERSION = '0.1.1';
-  const VERSION_CODE = 2;          // 官方规范要求：数字版本号，每次发布递增 1
+  const VERSION = '0.1.2';
+  const VERSION_CODE = 3;          // 官方规范要求：数字版本号，每次发布递增 1
   try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
   if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
 
@@ -604,61 +604,77 @@
     document.addEventListener('mouseup', () => { end(); });
   }
 
-  /* ---- 消息行与文本 ---- */
+  /* ---- 消息单元与文本（单元 = 正文容器 .chatContentHolder / .msgtext，一行多消息各算一个） ---- */
   function isInMsgBox(n) { return !!(n && n.closest && n.closest('.msgholderBox, #msgholder')); }
+  function isCardUnit(h) {
+    const m = h && h.closest ? h.closest('.msg') : null;
+    return !!(m && m.querySelector && m.querySelector('[class*="systemCardMediaShare"]'));
+  }
+  function isTopHolder(h) {
+    const top = h && h.closest ? h.closest('.chatContentHolder, .msgtext') : null;
+    return !top || top === h;
+  }
   function getRows() {
     const out = [];
     let nodes;
-    try { nodes = document.querySelectorAll('.msgholderBox .msg, #msgholder .msg'); } catch (e) { return out; }
+    try { nodes = document.querySelectorAll('.msgholderBox .msg .chatContentHolder, .msgholderBox .msg .msgtext, #msgholder .msg .chatContentHolder, #msgholder .msg .msgtext'); } catch (e) { return out; }
     for (let i = 0; i < nodes.length; i++) {
-      if (out.indexOf(nodes[i]) < 0) out.push(nodes[i]);
+      const h = nodes[i];
+      if (out.indexOf(h) >= 0) continue;
+      if (!isTopHolder(h) || !isInMsgBox(h) || isCardUnit(h)) continue;
+      out.push(h);
     }
     return out;
   }
-  function contentHolder(row) {
-    if (!row || !row.querySelector) return null;
-    try {
-      if (row.querySelector('[class*="systemCardMediaShare"]')) return null;   // 点播卡片不翻
-      return row.querySelector('.chatContentHolder') || row.querySelector('.msgtext');
-    } catch (e) { return null; }
-  }
-  function textOfRow(row) {
-    const h = contentHolder(row);
+  function textOfRow(h) {
     if (!h) return '';
     return cleanChatText(h.textContent || '');
   }
-  function removeRowLines(row) {
-    if (!row || !row.querySelectorAll) return;
-    const ls = row.querySelectorAll('.' + LINE_CLASS);
-    for (let i = 0; i < ls.length; i++) if (ls[i].parentNode) ls[i].parentNode.removeChild(ls[i]);
+  function removeRowLines(h) {
+    if (!h) return;
+    if (h.__trLine && h.__trLine.parentNode) h.__trLine.parentNode.removeChild(h.__trLine);
+    h.__trLine = null;
   }
-  function rowHasLine(row) { return !!(row && row.querySelector && row.querySelector('.' + LINE_CLASS)); }
+  function rowHasLine(h) { return !!(h && h.__trLine && h.__trLine.parentNode); }
 
   function buildLine(kind, text, onRetry) {
+    const col = kind === 'err' ? '#e0a080' : '#a9b8c8';
     const line = imp('div', {
-      margin: '4px 0 0 0', padding: '0 2px', fontSize: '12px', lineHeight: '1.5',
-      color: kind === 'err' ? '#d08a6a' : '#93a1b0', fontStyle: 'normal',
-      wordBreak: 'break-word', whiteSpace: 'pre-wrap', textAlign: 'left',
+      display: 'block', boxSizing: 'border-box', width: 'auto', maxWidth: '100%',
+      margin: '5px 0 3px 0', padding: '4px 8px', borderRadius: '6px',
+      background: 'rgba(0,0,0,0.22)', borderLeft: '2px solid rgba(120,160,200,0.7)',
+      fontSize: '12px', lineHeight: '1.55', fontWeight: '400',
+      color: col, fontStyle: 'normal', textAlign: 'left',
+      wordBreak: 'break-word', whiteSpace: 'pre-wrap',
       cursor: kind === 'err' ? 'pointer' : 'auto', userSelect: 'text',
     });
     line.className = LINE_CLASS;
     line.setAttribute('data-iirose-tr', kind || 'ok');
-    const tag = imp('span', { color: '#6b7785', fontSize: '11px', marginRight: '4px' }, t('tag', store.conf.target) + (kind === 'err' ? '× ' : ' '));
+    const tag = imp('span', {
+      color: '#7f98b0', fontSize: '10px', fontWeight: '400', fontStyle: 'normal',
+      marginRight: '5px', letterSpacing: '0.5px',
+    }, t('tag', store.conf.target) + (kind === 'err' ? '×' : ''));
     line.appendChild(tag);
-    line.appendChild(imp('span', null, text));
+    line.appendChild(imp('span', {
+      color: col, fontSize: '12px', fontWeight: '400', fontStyle: 'normal', lineHeight: '1.55',
+    }, text));
     if (kind === 'err' && onRetry) onPress(line, onRetry);
     return line;
   }
-  function placeLine(row, line) {
-    const h = contentHolder(row);
-    if (h && h.parentNode) { h.parentNode.insertBefore(line, h.nextSibling); return true; }
-    row.appendChild(line);
+  function placeLine(unit, line) {
+    // 优先放在整个消息框（.roomChatContentBox）下面，不塞进气泡里
+    let anchor = unit;
+    try { const box = unit.closest && unit.closest('.roomChatContentBox'); if (box) anchor = box; } catch (e) { }
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(line, anchor.nextSibling);
+    else if (unit && unit.parentNode) unit.parentNode.insertBefore(line, unit.nextSibling);
+    else return false;
+    unit.__trLine = line;
     return true;
   }
-  function renderLine(row, text, kind, onRetry) {
-    if (!row || !document.documentElement.contains(row)) return;
-    removeRowLines(row);
-    placeLine(row, buildLine(kind, text, onRetry));
+  function renderLine(unit, text, kind, onRetry) {
+    if (!unit || !document.documentElement.contains(unit)) return;
+    removeRowLines(unit);
+    placeLine(unit, buildLine(kind, text, onRetry));
   }
   function clearAllLines() {
     let lines;
@@ -666,7 +682,7 @@
     for (let i = 0; i < lines.length; i++) if (lines[i].parentNode) lines[i].parentNode.removeChild(lines[i]);
     const rows = getRows();
     for (let i = 0; i < rows.length; i++) {
-      rows[i].__trKey = ''; rows[i].__trQueuedKey = ''; rows[i].__trRetry = 0;
+      rows[i].__trKey = ''; rows[i].__trQueuedKey = ''; rows[i].__trRetry = 0; rows[i].__trLine = null;
     }
     Q.length = 0;
   }
@@ -823,15 +839,15 @@
     const out = [];
     if (!n || n.nodeType !== 1) return out;
     if (n.classList && n.classList.contains(LINE_CLASS)) return out;
-    if (isInMsgBox(n)) {
-      if (n.classList && n.classList.contains('msg')) out.push(n);
-      if (n.querySelectorAll) {
-        const rs = n.querySelectorAll('.msg');
-        for (let i = 0; i < rs.length; i++) if (isInMsgBox(rs[i]) && out.indexOf(rs[i]) < 0) out.push(rs[i]);
-      }
-    } else if (n.querySelectorAll) {
-      const rs = n.querySelectorAll('.msg');
-      for (let i = 0; i < rs.length; i++) if (isInMsgBox(rs[i]) && out.indexOf(rs[i]) < 0) out.push(rs[i]);
+    function addIfUnit(h) {
+      if (!h || !h.closest || !h.closest('.msg')) return;
+      if (!isTopHolder(h) || !isInMsgBox(h) || isCardUnit(h)) return;
+      if (out.indexOf(h) < 0) out.push(h);
+    }
+    if (n.matches && (n.matches('.chatContentHolder') || n.matches('.msgtext'))) addIfUnit(n);
+    if (n.querySelectorAll) {
+      const hs = n.querySelectorAll('.chatContentHolder, .msgtext');
+      for (let i = 0; i < hs.length; i++) addIfUnit(hs[i]);
     }
     return out;
   }
@@ -1226,7 +1242,7 @@
         text: textOfRow(r).slice(0, 80),
         hasLine: rowHasLine(r),
         key: r.__trKey || '',
-        lineText: rowHasLine(r) ? cleanChatText(r.querySelector('.' + LINE_CLASS).textContent || '') : '',
+        lineText: rowHasLine(r) ? cleanChatText(r.__trLine.textContent || '') : '',
       });
     }
     return out;
