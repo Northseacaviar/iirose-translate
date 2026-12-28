@@ -145,6 +145,12 @@ async function run() {
   eq(en.querySelector('.msgtext').textContent, 'Hello world', '原文不得被改动');
   ok(l.getAttribute('data-iirose-tr') === 'ok', '译文行应有 ok 标记');
   ok(l.className === 'iirose-tr-line', '译文行类名不对：' + l.className);
+  eq(getComputedStyle(l).clear, 'both', '译文行应 clear:both（强制另起一行）');
+  eq(getComputedStyle(l).display, 'block', '译文行应为块级');
+  eq(getComputedStyle(l).float, 'none', '译文行不应浮动');
+  eq(getComputedStyle(l).fontWeight, '400', '译文正文应为常规字重');
+  var lReal = lineOf(rowById('r-real'));
+  ok(lReal && lReal.previousSibling && lReal.previousSibling.classList.contains('roomChatContentBox'), '真机形态下译文应排在消息框（.roomChatContentBox）后面');
 
   /* 2b. 一条 .msg 里多条正文：各自翻译、各自挂译文，不合并 */
   var grp = document.createElement('div');

@@ -1,9 +1,9 @@
-/*! 消息翻译 v0.1.2 */
+/*! 消息翻译 v0.1.3 */
 (function () {
   'use strict';
 
-  const VERSION = '0.1.2';
-  const VERSION_CODE = 3;          // 官方规范要求：数字版本号，每次发布递增 1
+  const VERSION = '0.1.3';
+  const VERSION_CODE = 4;          // 官方规范要求：数字版本号，每次发布递增 1
   try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
   if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
 
@@ -640,7 +640,8 @@
   function buildLine(kind, text, onRetry) {
     const col = kind === 'err' ? '#e0a080' : '#a9b8c8';
     const line = imp('div', {
-      display: 'block', boxSizing: 'border-box', width: 'auto', maxWidth: '100%',
+      display: 'block', boxSizing: 'border-box', width: '100%', maxWidth: '100%',
+      clear: 'both', float: 'none', position: 'static',
       margin: '5px 0 3px 0', padding: '4px 8px', borderRadius: '6px',
       background: 'rgba(0,0,0,0.22)', borderLeft: '2px solid rgba(120,160,200,0.7)',
       fontSize: '12px', lineHeight: '1.55', fontWeight: '400',
