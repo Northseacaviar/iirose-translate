@@ -1,9 +1,9 @@
-/*! 消息翻译 v0.1.4 */
+/*! 消息翻译 v0.1.5 */
 (function () {
   'use strict';
 
-  const VERSION = '0.1.4';
-  const VERSION_CODE = 5;          // 官方规范要求：数字版本号，每次发布递增 1
+  const VERSION = '0.1.5';
+  const VERSION_CODE = 6;          // 官方规范要求：数字版本号，每次发布递增 1
   try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
   if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
 
@@ -346,16 +346,18 @@
       cyr = cnt(t, RE_CYR), gr = cnt(t, RE_GREK), ar = cnt(t, RE_ARAB),
       th = cnt(t, RE_THAI), dev = cnt(t, RE_DEV), lat = cnt(t, RE_LATIN);
     if (!han && !kana && !hg && !cyr && !gr && !ar && !th && !dev && !lat) return null;
-    // 混语消息按「字符数最多的语言」判定：各候选语言先算自己占了多少字符，再取最大
+    // 混语消息按「占了最多语言单位」判定：
+    // 中日韩/泰文等按字数算，拉丁/西里尔/希腊文按词数算（避免一个 github 这种长单词顶掉一串汉字）
+    const wordCnt = (re) => { const m = t.match(re); return m ? m.length : 0; };
     const cands = [
-      { lang: kana > 0 ? 'ja' : 'zh', n: han + kana },   // 有假名按日文算（汉字+假名）
+      { lang: kana > 0 ? 'ja' : 'zh', n: han + kana },
       { lang: 'ko', n: hg },
-      { lang: 'ru', n: cyr },
-      { lang: 'el', n: gr },
+      { lang: 'ru', n: wordCnt(/[\u0400-\u04ff]+/g) },
+      { lang: 'el', n: wordCnt(/[\u0370-\u03ff]+/g) },
       { lang: 'ar', n: ar },
       { lang: 'th', n: th },
       { lang: 'hi', n: dev },
-      { lang: 'latin', n: lat },
+      { lang: 'latin', n: wordCnt(/[A-Za-z\u00c0-\u024f\u1e00-\u1eff]+/g) },
     ];
     let best = null;
     for (let i = 0; i < cands.length; i++) {
