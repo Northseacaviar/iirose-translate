@@ -1,9 +1,9 @@
-/*! 消息翻译 v0.1.0 */
+/*! 消息翻译 v0.1.1 */
 (function () {
   'use strict';
 
-  const VERSION = '0.1.0';
-  const VERSION_CODE = 1;          // 官方规范要求：数字版本号，每次发布递增 1
+  const VERSION = '0.1.1';
+  const VERSION_CODE = 2;          // 官方规范要求：数字版本号，每次发布递增 1
   try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
   if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
 
@@ -96,6 +96,143 @@
     { id: 'llm', name: '自配 LLM' },
   ];
   const LATIN_LANGS = ['en', 'fr', 'de', 'es', 'pt', 'it', 'vi'];
+
+  /* 面板界面文案：选哪个母语就用哪种语言显示（语言名 chip 始终用各语言自己的写法） */
+  const I18N = {
+    'zh-CN': {
+      tag: '译', title: '消息翻译', enable: '启用翻译（自动翻非母语消息）', native: '我的母语（选一个）',
+      source: '翻译源', prov_mymemory: 'MyMemory（免费）', prov_google: 'Google（免费）', prov_llm: '自配 LLM',
+      ph_base: '接口地址，如 https://api.deepseek.com/v1', ph_key: 'API Key（只存在本机）', ph_model: '模型，如 deepseek-chat',
+      save: '保存 LLM 配置', saved: 'LLM 配置已保存', saveFail: '保存失败（存储不可用）',
+      on: '翻译中', off: '已关闭', nativeW: '母语', sourceW: '源', saveWarn: '⚠ 存盘失败',
+      tr: '已翻', skip: '跳过', fail: '失败', cache: '缓存命中', queue: '队列', lastErr: '最近错',
+      failLine: '翻译失败', retry: '点击重试',
+    },
+    'zh-TW': {
+      tag: '譯', title: '訊息翻譯', enable: '啟用翻譯（自動翻非母語訊息）', native: '我的母語（選一個）',
+      source: '翻譯來源', prov_mymemory: 'MyMemory（免費）', prov_google: 'Google（免費）', prov_llm: '自訂 LLM',
+      ph_base: '介面網址，如 https://api.deepseek.com/v1', ph_key: 'API Key（只存本機）', ph_model: '模型，如 deepseek-chat',
+      save: '儲存 LLM 設定', saved: 'LLM 設定已儲存', saveFail: '儲存失敗（儲存空間不可用）',
+      on: '翻譯中', off: '已關閉', nativeW: '母語', sourceW: '來源', saveWarn: '⚠ 寫入失敗',
+      tr: '已翻', skip: '略過', fail: '失敗', cache: '快取命中', queue: '佇列', lastErr: '最近錯誤',
+      failLine: '翻譯失敗', retry: '點擊重試',
+    },
+    'en': {
+      tag: 'Tr.', title: 'Message Translator', enable: 'Enable translation (auto-translate foreign messages)', native: 'My native language (pick one)',
+      source: 'Translation source', prov_mymemory: 'MyMemory (free)', prov_google: 'Google (free)', prov_llm: 'Custom LLM',
+      ph_base: 'Endpoint URL, e.g. https://api.deepseek.com/v1', ph_key: 'API Key (kept locally)', ph_model: 'Model, e.g. deepseek-chat',
+      save: 'Save LLM settings', saved: 'LLM settings saved', saveFail: 'Save failed (storage unavailable)',
+      on: 'Translating', off: 'Off', nativeW: 'Native', sourceW: 'Source', saveWarn: '⚠ save failed',
+      tr: 'Translated', skip: 'Skipped', fail: 'Failed', cache: 'Cache hits', queue: 'Queue', lastErr: 'Last error',
+      failLine: 'Translation failed', retry: 'click to retry',
+    },
+    'ja': {
+      tag: '訳', title: 'メッセージ翻訳', enable: '翻訳を有効にする（母語以外を自動翻訳）', native: '母語（1つ選択）',
+      source: '翻訳元', prov_mymemory: 'MyMemory（無料）', prov_google: 'Google（無料）', prov_llm: 'カスタム LLM',
+      ph_base: 'エンドポイント URL（例: https://api.deepseek.com/v1）', ph_key: 'API Key（この端末のみ保存）', ph_model: 'モデル（例: deepseek-chat）',
+      save: 'LLM 設定を保存', saved: 'LLM 設定を保存しました', saveFail: '保存に失敗しました（ストレージ利用不可）',
+      on: '翻訳中', off: 'オフ', nativeW: '母語', sourceW: '翻訳元', saveWarn: '⚠ 保存失敗',
+      tr: '翻訳済み', skip: 'スキップ', fail: '失敗', cache: 'キャッシュヒット', queue: 'キュー', lastErr: '最新のエラー',
+      failLine: '翻訳に失敗しました', retry: 'クリックで再試行',
+    },
+    'ko': {
+      tag: '번역', title: '메시지 번역', enable: '번역 사용 (모국어가 아닌 메시지 자동 번역)', native: '내 모국어 (하나 선택)',
+      source: '번역 소스', prov_mymemory: 'MyMemory (무료)', prov_google: 'Google (무료)', prov_llm: '사용자 지정 LLM',
+      ph_base: '엔드포인트 주소 (예: https://api.deepseek.com/v1)', ph_key: 'API Key (로컬에만 저장)', ph_model: '모델 (예: deepseek-chat)',
+      save: 'LLM 설정 저장', saved: 'LLM 설정이 저장됨', saveFail: '저장 실패 (저장소 사용 불가)',
+      on: '번역 중', off: '꺼짐', nativeW: '모국어', sourceW: '소스', saveWarn: '⚠ 저장 실패',
+      tr: '번역됨', skip: '건너뜀', fail: '실패', cache: '캐시 적중', queue: '대기열', lastErr: '최근 오류',
+      failLine: '번역 실패', retry: '클릭하여 재시도',
+    },
+    'ru': {
+      tag: 'Пер.', title: 'Перевод сообщений', enable: 'Включить перевод (авто-перевод чужих сообщений)', native: 'Мой родной язык (выберите один)',
+      source: 'Источник перевода', prov_mymemory: 'MyMemory (бесплатно)', prov_google: 'Google (бесплатно)', prov_llm: 'Свой LLM',
+      ph_base: 'Адрес API, напр. https://api.deepseek.com/v1', ph_key: 'API Key (хранится локально)', ph_model: 'Модель, напр. deepseek-chat',
+      save: 'Сохранить настройки LLM', saved: 'Настройки LLM сохранены', saveFail: 'Не удалось сохранить (хранилище недоступно)',
+      on: 'Перевод активен', off: 'Выключено', nativeW: 'Родной', sourceW: 'Источник', saveWarn: '⚠ ошибка сохранения',
+      tr: 'Переведено', skip: 'Пропущено', fail: 'Ошибки', cache: 'Из кэша', queue: 'Очередь', lastErr: 'Последняя ошибка',
+      failLine: 'Ошибка перевода', retry: 'нажмите для повтора',
+    },
+    'fr': {
+      tag: 'Trad.', title: 'Traducteur de messages', enable: 'Activer la traduction (messages étrangers)', native: 'Ma langue maternelle (choisir)',
+      source: 'Source de traduction', prov_mymemory: 'MyMemory (gratuit)', prov_google: 'Google (gratuit)', prov_llm: 'LLM personnalisé',
+      ph_base: 'URL de l API, ex. https://api.deepseek.com/v1', ph_key: 'Clé API (locale uniquement)', ph_model: 'Modèle, ex. deepseek-chat',
+      save: 'Enregistrer config LLM', saved: 'Config LLM enregistrée', saveFail: 'Échec de l enregistrement (stockage indisponible)',
+      on: 'Traduction active', off: 'Désactivé', nativeW: 'Langue', sourceW: 'Source', saveWarn: '⚠ échec écriture',
+      tr: 'Traduits', skip: 'Ignorés', fail: 'Échecs', cache: 'Cache', queue: 'File', lastErr: 'Dernière erreur',
+      failLine: 'Échec de traduction', retry: 'cliquer pour réessayer',
+    },
+    'de': {
+      tag: 'Übers.', title: 'Nachrichten-Übersetzer', enable: 'Übersetzung aktivieren (Fremdsprachen automatisch)', native: 'Meine Muttersprache (wählen)',
+      source: 'Übersetzungsquelle', prov_mymemory: 'MyMemory (kostenlos)', prov_google: 'Google (kostenlos)', prov_llm: 'Eigenes LLM',
+      ph_base: 'Endpunkt-URL, z. B. https://api.deepseek.com/v1', ph_key: 'API-Key (nur lokal)', ph_model: 'Modell, z. B. deepseek-chat',
+      save: 'LLM-Einstellungen speichern', saved: 'LLM-Einstellungen gespeichert', saveFail: 'Speichern fehlgeschlagen (Speicher nicht verfügbar)',
+      on: 'Übersetzt', off: 'Aus', nativeW: 'Muttersprache', sourceW: 'Quelle', saveWarn: '⚠ Speichern fehlgeschlagen',
+      tr: 'Übersetzt', skip: 'Übersprungen', fail: 'Fehler', cache: 'Cache-Treffer', queue: 'Warteschlange', lastErr: 'Letzter Fehler',
+      failLine: 'Übersetzung fehlgeschlagen', retry: 'zum Wiederholen klicken',
+    },
+    'es': {
+      tag: 'Trad.', title: 'Traductor de mensajes', enable: 'Activar traducción (mensajes en otros idiomas)', native: 'Mi idioma nativo (elige uno)',
+      source: 'Fuente de traducción', prov_mymemory: 'MyMemory (gratis)', prov_google: 'Google (gratis)', prov_llm: 'LLM personalizado',
+      ph_base: 'URL del endpoint, p. ej. https://api.deepseek.com/v1', ph_key: 'Clave API (solo local)', ph_model: 'Modelo, p. ej. deepseek-chat',
+      save: 'Guardar configuración LLM', saved: 'Configuración LLM guardada', saveFail: 'Error al guardar (almacenamiento no disponible)',
+      on: 'Traduciendo', off: 'Desactivado', nativeW: 'Idioma', sourceW: 'Fuente', saveWarn: '⚠ error al guardar',
+      tr: 'Traducidos', skip: 'Omitidos', fail: 'Fallos', cache: 'Aciertos de caché', queue: 'Cola', lastErr: 'Último error',
+      failLine: 'Error de traducción', retry: 'clic para reintentar',
+    },
+    'pt': {
+      tag: 'Trad.', title: 'Tradutor de mensagens', enable: 'Ativar tradução (mensagens estrangeiras)', native: 'Meu idioma nativo (escolha um)',
+      source: 'Fonte de tradução', prov_mymemory: 'MyMemory (grátis)', prov_google: 'Google (grátis)', prov_llm: 'LLM personalizado',
+      ph_base: 'URL do endpoint, ex. https://api.deepseek.com/v1', ph_key: 'Chave API (só local)', ph_model: 'Modelo, ex. deepseek-chat',
+      save: 'Salvar config LLM', saved: 'Config LLM salva', saveFail: 'Falha ao salvar (armazenamento indisponível)',
+      on: 'Traduzindo', off: 'Desligado', nativeW: 'Idioma', sourceW: 'Fonte', saveWarn: '⚠ falha ao salvar',
+      tr: 'Traduzidas', skip: 'Ignoradas', fail: 'Falhas', cache: 'Cache', queue: 'Fila', lastErr: 'Último erro',
+      failLine: 'Falha na tradução', retry: 'clique para tentar de novo',
+    },
+    'it': {
+      tag: 'Trad.', title: 'Traduttore di messaggi', enable: 'Attiva traduzione (messaggi stranieri)', native: 'La mia lingua madre (scegline una)',
+      source: 'Fonte di traduzione', prov_mymemory: 'MyMemory (gratis)', prov_google: 'Google (gratis)', prov_llm: 'LLM personalizzato',
+      ph_base: 'URL endpoint, es. https://api.deepseek.com/v1', ph_key: 'Chiave API (solo locale)', ph_model: 'Modello, es. deepseek-chat',
+      save: 'Salva config LLM', saved: 'Config LLM salvata', saveFail: 'Salvataggio fallito (memoria indisponibile)',
+      on: 'Traduzione attiva', off: 'Spento', nativeW: 'Lingua', sourceW: 'Fonte', saveWarn: '⚠ salvataggio fallito',
+      tr: 'Tradotti', skip: 'Saltati', fail: 'Errori', cache: 'Cache', queue: 'Coda', lastErr: 'Ultimo errore',
+      failLine: 'Traduzione fallita', retry: 'clicca per riprovare',
+    },
+    'vi': {
+      tag: 'Dịch', title: 'Trình dịch tin nhắn', enable: 'Bật dịch (tự dịch tin nhắn ngoại ngữ)', native: 'Ngôn ngữ mẹ đẻ (chọn một)',
+      source: 'Nguồn dịch', prov_mymemory: 'MyMemory (miễn phí)', prov_google: 'Google (miễn phí)', prov_llm: 'LLM tự cấu hình',
+      ph_base: 'Địa chỉ API, vd https://api.deepseek.com/v1', ph_key: 'API Key (chỉ lưu cục bộ)', ph_model: 'Mô hình, vd deepseek-chat',
+      save: 'Lưu cấu hình LLM', saved: 'Đã lưu cấu hình LLM', saveFail: 'Lưu thất bại (không lưu được)',
+      on: 'Đang dịch', off: 'Đã tắt', nativeW: 'Ngôn ngữ', sourceW: 'Nguồn', saveWarn: '⚠ lỗi lưu',
+      tr: 'Đã dịch', skip: 'Bỏ qua', fail: 'Lỗi', cache: 'Trúng cache', queue: 'Hàng đợi', lastErr: 'Lỗi gần nhất',
+      failLine: 'Dịch thất bại', retry: 'nhấn để thử lại',
+    },
+    'th': {
+      tag: 'แปล', title: 'ตัวแปลข้อความ', enable: 'เปิดการแปล (แปลข้อความภาษาอื่นอัตโนมัติ)', native: 'ภาษาหลักของฉัน (เลือกหนึ่งภาษา)',
+      source: 'แหล่งแปล', prov_mymemory: 'MyMemory (ฟรี)', prov_google: 'Google (ฟรี)', prov_llm: 'LLM กำหนดเอง',
+      ph_base: 'ที่อยู่ API เช่น https://api.deepseek.com/v1', ph_key: 'API Key (เก็บในเครื่องเท่านั้น)', ph_model: 'โมเดล เช่น deepseek-chat',
+      save: 'บันทึกการตั้งค่า LLM', saved: 'บันทึกการตั้งค่า LLM แล้ว', saveFail: 'บันทึกไม่สำเร็จ (ที่เก็บข้อมูลใช้ไม่ได้)',
+      on: 'กำลังแปล', off: 'ปิดอยู่', nativeW: 'ภาษา', sourceW: 'แหล่ง', saveWarn: '⚠ บันทึกไม่สำเร็จ',
+      tr: 'แปลแล้ว', skip: 'ข้าม', fail: 'ผิดพลาด', cache: 'แคชตรง', queue: 'คิว', lastErr: 'ข้อผิดพลาดล่าสุด',
+      failLine: 'แปลไม่สำเร็จ', retry: 'คลิกเพื่อลองใหม่',
+    },
+    'ar': {
+      tag: 'ترجمة', title: 'مترجم الرسائل', enable: 'تفعيل الترجمة (ترجمة الرسائل الأجنبية تلقائيًا)', native: 'لغتي الأم (اختر واحدة)',
+      source: 'مصدر الترجمة', prov_mymemory: 'MyMemory (مجاني)', prov_google: 'Google (مجاني)', prov_llm: 'LLM مخصص',
+      ph_base: 'عنوان الـ API مثل https://api.deepseek.com/v1', ph_key: 'مفتاح API (يُحفظ محليًا فقط)', ph_model: 'النموذج مثل deepseek-chat',
+      save: 'حفظ إعدادات LLM', saved: 'تم حفظ إعدادات LLM', saveFail: 'فشل الحفظ (التخزين غير متاح)',
+      on: 'جارٍ الترجمة', off: 'متوقف', nativeW: 'اللغة', sourceW: 'المصدر', saveWarn: '⚠ فشل الحفظ',
+      tr: 'مترجم', skip: 'متجاوز', fail: 'فشل', cache: 'إصابة الذاكرة', queue: 'الطابور', lastErr: 'آخر خطأ',
+      failLine: 'فشل الترجمة', retry: 'انقر لإعادة المحاولة',
+    },
+  };
+  function t(key, lang) {
+    const m = I18N[lang] || I18N['zh-CN'];
+    if (m && m[key] !== undefined) return m[key];
+    const e = I18N['en'];
+    if (e && e[key] !== undefined) return e[key];
+    return key;
+  }
 
   function defaultConf() {
     return {
@@ -506,7 +643,7 @@
     });
     line.className = LINE_CLASS;
     line.setAttribute('data-iirose-tr', kind || 'ok');
-    const tag = imp('span', { color: '#6b7785', fontSize: '11px', marginRight: '4px' }, kind === 'err' ? '译× ' : '译 ');
+    const tag = imp('span', { color: '#6b7785', fontSize: '11px', marginRight: '4px' }, t('tag', store.conf.target) + (kind === 'err' ? '× ' : ' '));
     line.appendChild(tag);
     line.appendChild(imp('span', null, text));
     if (kind === 'err' && onRetry) onPress(line, onRetry);
@@ -668,7 +805,7 @@
     stats.failed++;
     lastError = res.error || '未知错误';
     const row = job.row;
-    renderLine(row, '翻译失败（' + lastError + '）· 点击重试', 'err', () => {
+    renderLine(row, t('failLine', cur.target) + ' (' + lastError + ') · ' + t('retry', cur.target), 'err', () => {
       row.__trKey = ''; row.__trQueuedKey = ''; removeRowLines(row); scheduleRow(row);
     });
   }
@@ -677,7 +814,8 @@
     if (!store.conf.enabled) return;
     const rows = getRows();
     const start = Math.max(0, rows.length - MAX_SCAN);
-    for (let i = start; i < rows.length; i++) scheduleRow(rows[i]);
+    // 从新到旧：切换母语/翻译源后先翻最新的消息
+    for (let i = rows.length - 1; i >= start; i--) scheduleRow(rows[i]);
     refreshStatus();
   }
 
@@ -732,9 +870,8 @@
     store.conf.target = code;
     saveStore();
     clearAllLines();
+    applyLang();
     rescanAll();
-    paintChips();
-    refreshStatus();
     log('母语 →', code);
   }
   function setProvider(id) {
@@ -780,6 +917,7 @@
     onPress(row, fire);
     row.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); fire(); } });
     row.__setState = (v) => { state = !!v; paint(); };
+    row.__setLabel = (txt) => { text.textContent = txt; };
     paint();
     return row;
   }
@@ -805,6 +943,7 @@
       userSelect: 'none', touchAction: 'none',
     }, '译');
     fab.title = '消息翻译 v' + VERSION + '（可拖动，点击开面板）';
+    fab.setAttribute('data-iirose-tr-fab', '1');
     ui.fab = fab;
 
     const panel = imp('div', {
@@ -816,12 +955,14 @@
       fontSize: '12px', boxSizing: 'border-box',
     });
     ui.panel = panel;
+    panel.setAttribute('data-iirose-tr-panel', '1');
 
     const title = imp('div', {
       padding: '9px 12px', fontSize: '13px', fontWeight: '700', borderBottom: '1px solid #333',
       display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'grab', userSelect: 'none',
     });
-    title.appendChild(el('span', null, '🌐 消息翻译 v' + VERSION));
+    ui.titleEl = el('span', null, '🌐 消息翻译 v' + VERSION);
+    title.appendChild(ui.titleEl);
     const closeBtn = imp('span', {
       cursor: 'pointer', color: '#888', fontSize: '18px', lineHeight: '1', padding: '6px 10px',
       margin: '-6px -6px -6px 0', minWidth: '34px', textAlign: 'center', flexShrink: '0',
@@ -838,13 +979,15 @@
     panel.appendChild(enabledRow);
 
     // 母语
-    panel.appendChild(el('div', { padding: '9px 12px 4px', color: '#8a93a0', fontSize: '11px' }, '我的母语（选一个）'));
+    ui.nativeTitleEl = el('div', { padding: '9px 12px 4px', color: '#8a93a0', fontSize: '11px' }, '我的母语（选一个）');
+    panel.appendChild(ui.nativeTitleEl);
     const chips = el('div', { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '0 12px 8px' });
     ui.chips = chips;
     panel.appendChild(chips);
 
     // 翻译源
-    panel.appendChild(el('div', { padding: '8px 12px 4px', color: '#8a93a0', fontSize: '11px', borderTop: '1px solid #2a2b33' }, '翻译源'));
+    ui.sourceTitleEl = el('div', { padding: '8px 12px 4px', color: '#8a93a0', fontSize: '11px', borderTop: '1px solid #2a2b33' }, '翻译源');
+    panel.appendChild(ui.sourceTitleEl);
     const prov = el('div', { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '0 12px 8px' });
     ui.prov = prov;
     panel.appendChild(prov);
@@ -865,16 +1008,18 @@
       llmBox.appendChild(inp);
       return inp;
     }
-    const inpBase = mkInput('接口地址，如 https://api.deepseek.com/v1', store.conf.llmBase, false);
-    const inpKey = mkInput('API Key（只存在本机）', store.conf.llmKey, true);
-    const inpModel = mkInput('模型，如 deepseek-chat', store.conf.llmModel, false);
+    ui.inpBase = mkInput(t('ph_base', store.conf.target), store.conf.llmBase, false);
+    ui.inpKey = mkInput(t('ph_key', store.conf.target), store.conf.llmKey, true);
+    ui.inpModel = mkInput(t('ph_model', store.conf.target), store.conf.llmModel, false);
+    const inpBase = ui.inpBase, inpKey = ui.inpKey, inpModel = ui.inpModel;
     const saveBtn = el('button', {
       background: '#2b6cb0', color: '#fff', border: 'none', borderRadius: '5px',
       padding: '5px 10px', cursor: 'pointer', fontSize: '11px',
-    }, '保存 LLM 配置');
+    }, t('save', store.conf.target));
+    ui.saveBtn = saveBtn;
     onPress(saveBtn, () => {
       setLlm({ base: inpBase.value, key: inpKey.value, model: inpModel.value });
-      setStatus(saveFailed ? '保存失败（存储不可用）' : 'LLM 配置已保存', saveFailed ? '#ec4141' : '#68b26d');
+      setStatus(saveFailed ? t('saveFail', store.conf.target) : t('saved', store.conf.target), saveFailed ? '#ec4141' : '#68b26d');
       setProvider('llm');
     });
     llmBox.appendChild(saveBtn);
@@ -902,11 +1047,26 @@
       try { document.body.appendChild(fab); document.body.appendChild(panel); } catch (e) { noteError('挂 UI', e); }
     }
 
+    applyLang();
+    paintLlmBox();
+    updateSaveTimer();
+  }
+
+  // 面板界面语言跟随所选母语
+  function applyLang() {
+    const code = store.conf.target;
+    if (ui.titleEl) ui.titleEl.textContent = '🌐 ' + t('title', code) + ' v' + VERSION;
+    if (ui.fab) ui.fab.title = t('title', code) + ' v' + VERSION + ' (' + t('enable', code).split('(')[0].trim() + ')';
+    if (ui.enabledRow && ui.enabledRow.__setLabel) ui.enabledRow.__setLabel(t('enable', code));
+    if (ui.nativeTitleEl) ui.nativeTitleEl.textContent = t('native', code);
+    if (ui.sourceTitleEl) ui.sourceTitleEl.textContent = t('source', code);
+    if (ui.inpBase) ui.inpBase.placeholder = t('ph_base', code);
+    if (ui.inpKey) ui.inpKey.placeholder = t('ph_key', code);
+    if (ui.inpModel) ui.inpModel.placeholder = t('ph_model', code);
+    if (ui.saveBtn) ui.saveBtn.textContent = t('save', code);
     paintChips();
     paintProviders();
-    paintLlmBox();
     refreshStatus();
-    updateSaveTimer();
   }
 
   function paintChips() {
@@ -922,7 +1082,7 @@
     ui.prov.innerHTML = '';
     for (let i = 0; i < PROVIDERS.length; i++) {
       const P = PROVIDERS[i];
-      ui.prov.appendChild(chip(P.name, store.conf.provider === P.id, () => { setProvider(P.id); paintLlmBox(); }));
+      ui.prov.appendChild(chip(t('prov_' + P.id, store.conf.target), store.conf.provider === P.id, () => { setProvider(P.id); paintLlmBox(); }));
     }
     paintLlmBox();
   }
@@ -941,14 +1101,15 @@
       statusTimer = null;
       if (!ui.status || !ui.statsEl) return;
       const c = store.conf;
-      const state = c.enabled ? '翻译中' : '已关闭';
-      let line = state + ' · 母语 ' + langName(c.target) + ' · 源 ' + providerName(c.provider);
-      if (saveFailed) line += ' · ⚠ 存盘失败';
+      const state = c.enabled ? t('on', c.target) : t('off', c.target);
+      let line = state + ' · ' + t('nativeW', c.target) + ' ' + langName(c.target) + ' · ' + t('sourceW', c.target) + ' ' + t('prov_' + c.provider, c.target);
+      if (saveFailed) line += ' · ' + t('saveWarn', c.target);
       ui.status.textContent = line;
       ui.status.style.color = c.enabled ? '#9fb0c4' : '#d0a04a';
-      ui.statsEl.textContent = '已翻 ' + stats.translated + ' · 跳过 ' + stats.skipped + ' · 失败 ' + stats.failed +
-        ' · 缓存命中 ' + stats.cacheHits + ' · 队列 ' + (Q.length + inflight) +
-        (lastError ? (' · 最近错：' + lastError) : '');
+      ui.statsEl.textContent = t('tr', c.target) + ' ' + stats.translated + ' · ' + t('skip', c.target) + ' ' + stats.skipped +
+        ' · ' + t('fail', c.target) + ' ' + stats.failed +
+        ' · ' + t('cache', c.target) + ' ' + stats.cacheHits + ' · ' + t('queue', c.target) + ' ' + (Q.length + inflight) +
+        (lastError ? (' · ' + t('lastErr', c.target) + ': ' + lastError) : '');
       if (ui.chips) {
         const kids = ui.chips.children;
         for (let i = 0; i < kids.length && i < LANGS.length; i++) {

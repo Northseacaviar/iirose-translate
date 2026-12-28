@@ -184,13 +184,16 @@ async function run() {
   ok(!!lineOf(en), '重开后已有消息应重新显示译文');
   ok(/译:Hello while disabled/.test(lineText(offRow)), '关闭期间来的消息重开后应补翻');
 
-  /* 8. 换母语 → 全部重翻、请求带新目标 */
+  /* 8. 换母语 → 全部重翻、请求带新目标；顺序从新到旧 */
   var jaBefore = callsOf('langpair=autodetect%7Cja').length;
+  var callIdx = window.__CALLS__.length;
   A.setTarget('ja');
   eq(A.conf.target, 'ja', 'conf.target 应变为 ja');
   await waitFor(function () { return /こんにちは/.test(lineText(en)); }, 5000, '换母语后译文');
   ok(callsOf('langpair=autodetect%7Cja').length > jaBefore, '换母语后请求应带 ja');
   ok(/こんにちは/.test(lineText(en)), '英文消息的译文应换成日文：' + lineText(en));
+  var firstNew = window.__CALLS__.slice(callIdx).filter(function (c) { return c.url.indexOf('api.mymemory.translated.net') >= 0; })[0];
+  ok(firstNew && decodeQ(firstNew.url) === 'Hello while disabled', '切换母语后应先翻最新消息，实际第一条：' + (firstNew ? decodeQ(firstNew.url) : '无'));
 
   /* 9. 换翻译源 Google */
   A.setProvider('google');
@@ -200,7 +203,7 @@ async function run() {
 
   /* 10. 换 LLM：没配置 → 报错；补配置后点重试 → 成功 */
   A.setProvider('llm');
-  await waitFor(function () { return /翻译失败/.test(lineText(en)); }, 4000, 'LLM 未配置错误行');
+  await waitFor(function () { var l = lineOf(en); return l && l.getAttribute('data-iirose-tr') === 'err' && /LLM/.test(lineText(en)); }, 4000, 'LLM 未配置错误行');
   ok(/请先在面板填写 LLM/.test(lineText(en)), 'LLM 未配置应给出原因：' + lineText(en));
   A.setLlm({ base: 'https://api.example.com/v1', key: 'test-key', model: 'test-model' });
   click(lineOf(en));
@@ -212,9 +215,9 @@ async function run() {
   ok(llmCall && /"content":"Hello world"/.test(llmCall.body), 'LLM body 应带原文');
 
   /* 11. 面板：悬浮球、面板、语言 chip、点选切换 */
-  var fab = A._diag.defaultFabPos ? Array.prototype.slice.call(document.querySelectorAll('div')).filter(function (d) { return d.title && /消息翻译 v/.test(d.title); })[0] : null;
+  var fab = document.querySelector('[data-iirose-tr-fab]');
   ok(!!fab, '应有悬浮球');
-  var panelBefore = Array.prototype.slice.call(document.querySelectorAll('div')).filter(function (d) { return d.textContent && /消息翻译 v/.test(d.textContent.slice(0, 20)) && d.style.position === 'fixed'; })[0];
+  var panelBefore = document.querySelector('[data-iirose-tr-panel]');
   ok(!!panelBefore, '面板应已建好（初始隐藏）');
   eq(panelBefore.style.display, 'none', '面板初始应隐藏');
   click(fab);
@@ -227,7 +230,22 @@ async function run() {
   eq(A.conf.target, 'zh-CN', '点「简体中文」应切换母语');
   await waitFor(function () { return /译:Hello world/.test(lineText(en)); }, 5000, '面板切回中文后译文');
   ok(/译:Hello world/.test(lineText(en)), '面板切回中文后译文应更新：' + lineText(en));
-  var llmBtn = buttons.filter(function (b) { return b.textContent === '自配 LLM'; })[0];
+  /* 界面语言跟随母语：点 English → 面板文案变英文；点回简体中文 → 变回中文 */
+  var enBtnNow = Array.prototype.slice.call(panelBefore.querySelectorAll('button')).filter(function (b) { return b.textContent === 'English'; })[0];
+  click(enBtnNow);
+  eq(A.conf.target, 'en', '点 English 应切换母语');
+  await waitFor(function () { return /Message Translator/.test(panelBefore.textContent); }, 3000, '英文界面');
+  ok(/Message Translator/.test(panelBefore.textContent), '面板标题应变为英文');
+  ok(/My native language/.test(panelBefore.textContent), '面板应含英文的母语提示');
+  ok(/Translation source/.test(panelBefore.textContent), '面板应含英文的翻译源提示');
+  ok(/MyMemory \(free\)/.test(panelBefore.textContent), '翻译源按钮应本地化');
+  ok(!/我的母语/.test(panelBefore.textContent), '英文界面不该还留着中文文案');
+  var zhBtnNow = Array.prototype.slice.call(panelBefore.querySelectorAll('button')).filter(function (b) { return b.textContent === '简体中文'; })[0];
+  click(zhBtnNow);
+  eq(A.conf.target, 'zh-CN', '点回简体中文');
+  await waitFor(function () { return /我的母语/.test(panelBefore.textContent) && /译:Hello world/.test(lineText(en)); }, 5000, '回到中文界面');
+  ok(/消息翻译 v/.test(panelBefore.textContent), '面板标题应回到中文');
+  var llmBtn = Array.prototype.slice.call(panelBefore.querySelectorAll('button')).filter(function (b) { return b.textContent === '自配 LLM'; })[0];
   click(llmBtn);
   eq(A.conf.provider, 'llm', '点「自配 LLM」应切换翻译源');
   ok(panelBefore.querySelector('input') && panelBefore.querySelector('input[type="password"]'), 'LLM 配置区应有输入框与密码框');

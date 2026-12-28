@@ -9,7 +9,7 @@ const SRC = path.join(__dirname, '..', 'src', 'iirose-translate.js');
 const EXPORTS = ['defaultConf', 'normalizeConf', 'isValidLang', 'isProvider', 'langName', 'providerName',
   'posOf', 'cleanChatText', 'cleanText', 'detectLang', 'baseLang', 'shouldTranslate', 'chunkText',
   'mymemoryUrl', 'parseMyMemory', 'googleUrl', 'parseGoogle', 'llmEndpoint', 'llmBody', 'parseLlm',
-  'cacheKey', 'latinDetect', 'LANGS', 'PROVIDERS', 'LATIN_LANGS', 'CONF_VERSION'];
+  'cacheKey', 'latinDetect', 'LANGS', 'PROVIDERS', 'LATIN_LANGS', 'CONF_VERSION', 'I18N', 't'];
 
 function loadCore() {
   const src = fs.readFileSync(SRC, 'utf8');
@@ -216,6 +216,25 @@ t('cacheKey：换 provider 或 target 会失效', () => {
   const c = L.cacheKey({ provider: 'mymemory', target: 'ja' }, 'hi');
   ok(a !== b && a !== c && b !== c);
   eq(a, L.cacheKey({ provider: 'mymemory', target: 'zh-CN' }, 'hi'));
+});
+
+/* ---------------- 界面语言 ---------------- */
+t('I18N：14 种母语都有完整文案，键集合与 zh-CN 一致', () => {
+  const keys = Object.keys(L.I18N['zh-CN']).sort();
+  L.LANGS.forEach((lg) => {
+    ok(L.I18N[lg.code], '缺 ' + lg.code + ' 的界面文案');
+    eq(JSON.stringify(Object.keys(L.I18N[lg.code]).sort()), JSON.stringify(keys), lg.code + ' 键集合不一致');
+    keys.forEach((k) => ok(typeof L.I18N[lg.code][k] === 'string' && L.I18N[lg.code][k].length > 0, lg.code + '.' + k + ' 为空'));
+  });
+});
+t('t()：按母语取文案，未知语言回落中文', () => {
+  eq(L.t('title', 'zh-CN'), '消息翻译');
+  eq(L.t('title', 'zh-TW'), '訊息翻譯');
+  eq(L.t('title', 'en'), 'Message Translator');
+  eq(L.t('title', 'ja'), 'メッセージ翻訳');
+  eq(L.t('prov_llm', 'en'), 'Custom LLM');
+  eq(L.t('title', 'xx-YY'), '消息翻译');
+  eq(L.t('no_such_key', 'en'), 'no_such_key');
 });
 
 /* ---------------- 存储 / 官方形态 ---------------- */
