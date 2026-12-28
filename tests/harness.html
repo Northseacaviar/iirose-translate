@@ -46,6 +46,7 @@ window.fetch = function (url, opts) {
   }
   if (url.indexOf('api.mymemory.translated.net') >= 0) {
     var q = decodeQ(url), tl = (decodeLP(url).split('|')[1] || 'zh-CN');
+    if (/MULTI/.test(q)) return respond({ responseStatus: 200, responseData: { translatedText: '第一行\n第二行', detectedLanguage: 'en' } }, 200);
     if (/FAIL/i.test(q)) {
       if (window.__FAIL_LEFT__ > 0) { window.__FAIL_LEFT__--; return respond({ responseStatus: 500, responseData: { translatedText: '', responseDetails: 'SERVER ERROR' } }, 200); }
       return respond({ responseStatus: 200, responseData: { translatedText: '重试成功:' + q, detectedLanguage: 'en' } }, 200);
@@ -145,12 +146,13 @@ async function run() {
   eq(en.querySelector('.msgtext').textContent, 'Hello world', '原文不得被改动');
   ok(l.getAttribute('data-iirose-tr') === 'ok', '译文行应有 ok 标记');
   ok(l.className === 'iirose-tr-line', '译文行类名不对：' + l.className);
-  eq(getComputedStyle(l).clear, 'both', '译文行应 clear:both（强制另起一行）');
+  eq(getComputedStyle(l).clear, 'none', '译文行不靠 clear 错行（在消息框内）');
   eq(getComputedStyle(l).display, 'block', '译文行应为块级');
   eq(getComputedStyle(l).float, 'none', '译文行不应浮动');
   eq(getComputedStyle(l).fontWeight, '400', '译文正文应为常规字重');
+  eq(getComputedStyle(l).whiteSpace, 'pre-wrap', '译文应保留换行（多行译文多行输出）');
   var lReal = lineOf(rowById('r-real'));
-  ok(lReal && lReal.previousSibling && lReal.previousSibling.classList.contains('roomChatContentBox'), '真机形态下译文应排在消息框（.roomChatContentBox）后面');
+  ok(lReal && lReal.previousSibling && lReal.previousSibling.classList.contains('chatContentHolder'), '译文应紧跟正文容器（原文正下方）');
 
   /* 2b. 一条 .msg 里多条正文：各自翻译、各自挂译文，不合并 */
   var grp = document.createElement('div');
@@ -158,13 +160,13 @@ async function run() {
   grp.innerHTML = '<div class="wrap"><div class="roomChatContentBox"><div class="room_chat_content"><div class="chatContentHolder">First thing</div></div></div><div class="roomChatContentBox"><div class="room_chat_content"><div class="chatContentHolder">Second thing</div></div></div></div>';
   document.getElementById('msgHolder').appendChild(grp);
   await waitFor(function () {
-    var bs = grp.querySelectorAll('.roomChatContentBox');
-    return bs.length === 2 && bs[0].nextSibling && bs[0].nextSibling.className === 'iirose-tr-line' &&
-      bs[1].nextSibling && bs[1].nextSibling.className === 'iirose-tr-line';
+    var hs = grp.querySelectorAll('.chatContentHolder');
+    return hs.length === 2 && hs[0].nextSibling && hs[0].nextSibling.className === 'iirose-tr-line' &&
+      hs[1].nextSibling && hs[1].nextSibling.className === 'iirose-tr-line';
   }, 5000, '同框两条消息各自译文');
-  var gbs = grp.querySelectorAll('.roomChatContentBox');
-  ok(/译:First thing/.test(gbs[0].nextSibling.textContent) && !/Second/.test(gbs[0].nextSibling.textContent), '第一条应只有自己的译文：' + gbs[0].nextSibling.textContent);
-  ok(/译:Second thing/.test(gbs[1].nextSibling.textContent) && !/First/.test(gbs[1].nextSibling.textContent), '第二条应只有自己的译文：' + gbs[1].nextSibling.textContent);
+  var ghs = grp.querySelectorAll('.chatContentHolder');
+  ok(/译:First thing/.test(ghs[0].nextSibling.textContent) && !/Second/.test(ghs[0].nextSibling.textContent), '第一条应只有自己的译文：' + ghs[0].nextSibling.textContent);
+  ok(/译:Second thing/.test(ghs[1].nextSibling.textContent) && !/First/.test(ghs[1].nextSibling.textContent), '第二条应只有自己的译文：' + ghs[1].nextSibling.textContent);
 
   /* 3. 新消息（MutationObserver）自动翻 */
   var before = callsOf('api.mymemory.translated.net').length;
@@ -187,6 +189,13 @@ async function run() {
   click(lineOf(failRow));
   await waitFor(function () { return /重试成功:FAIL this message/.test(lineText(failRow)); }, 4000, '重试后译文');
   ok(lineOf(failRow).getAttribute('data-iirose-tr') === 'ok', '重试成功后应变为正常译文行');
+
+  /* 5b. 多行译文按多行输出 */
+  var multiRow = addMsg('r-multi', 'MULTI line text');
+  await waitFor(function () { return /第二行/.test(lineText(multiRow)); }, 4000, '多行译文');
+  var ml = lineOf(multiRow);
+  ok(ml && ml.textContent.indexOf('\n') >= 0, '多行译文应保留换行符：' + (ml ? JSON.stringify(ml.textContent) : '无'));
+  eq(getComputedStyle(ml).whiteSpace, 'pre-wrap', '多行译文容器应为 pre-wrap');
 
   /* 6. 关闭：译文移除、新消息不翻 */
   A.setEnabled(false);

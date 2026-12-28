@@ -1,9 +1,9 @@
-/*! 消息翻译 v0.1.3 */
+/*! 消息翻译 v0.1.4 */
 (function () {
   'use strict';
 
-  const VERSION = '0.1.3';
-  const VERSION_CODE = 4;          // 官方规范要求：数字版本号，每次发布递增 1
+  const VERSION = '0.1.4';
+  const VERSION_CODE = 5;          // 官方规范要求：数字版本号，每次发布递增 1
   try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
   if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
 
@@ -345,17 +345,24 @@
     const han = cnt(t, RE_HAN), kana = cnt(t, RE_KANA), hg = cnt(t, RE_HANGUL),
       cyr = cnt(t, RE_CYR), gr = cnt(t, RE_GREK), ar = cnt(t, RE_ARAB),
       th = cnt(t, RE_THAI), dev = cnt(t, RE_DEV), lat = cnt(t, RE_LATIN);
-    const total = han + kana + hg + cyr + gr + ar + th + dev + lat;
-    if (!total) return null;
-    const cjk = han + kana;
-    let max = Math.max(cjk, hg, cyr, gr, ar, th, dev, lat);
-    if (cjk === max && cjk > 0) return kana > 0 ? 'ja' : 'zh';
-    if (hg === max) return 'ko';
-    if (cyr === max) return 'ru';
-    if (gr === max) return 'el';
-    if (ar === max) return 'ar';
-    if (th === max) return 'th';
-    if (dev === max) return 'hi';
+    if (!han && !kana && !hg && !cyr && !gr && !ar && !th && !dev && !lat) return null;
+    // 混语消息按「字符数最多的语言」判定：各候选语言先算自己占了多少字符，再取最大
+    const cands = [
+      { lang: kana > 0 ? 'ja' : 'zh', n: han + kana },   // 有假名按日文算（汉字+假名）
+      { lang: 'ko', n: hg },
+      { lang: 'ru', n: cyr },
+      { lang: 'el', n: gr },
+      { lang: 'ar', n: ar },
+      { lang: 'th', n: th },
+      { lang: 'hi', n: dev },
+      { lang: 'latin', n: lat },
+    ];
+    let best = null;
+    for (let i = 0; i < cands.length; i++) {
+      if (cands[i].n > 0 && (!best || cands[i].n > best.n)) best = cands[i];
+    }
+    if (!best) return null;
+    if (best.lang !== 'latin') return best.lang;
     return latinDetect(t) || 'latin';
   }
 
@@ -638,13 +645,11 @@
   function rowHasLine(h) { return !!(h && h.__trLine && h.__trLine.parentNode); }
 
   function buildLine(kind, text, onRetry) {
-    const col = kind === 'err' ? '#e0a080' : '#a9b8c8';
+    const col = kind === 'err' ? '#e0a080' : '#a3aebb';
     const line = imp('div', {
-      display: 'block', boxSizing: 'border-box', width: '100%', maxWidth: '100%',
-      clear: 'both', float: 'none', position: 'static',
-      margin: '5px 0 3px 0', padding: '4px 8px', borderRadius: '6px',
-      background: 'rgba(0,0,0,0.22)', borderLeft: '2px solid rgba(120,160,200,0.7)',
-      fontSize: '12px', lineHeight: '1.55', fontWeight: '400',
+      display: 'block', boxSizing: 'border-box', width: 'auto', maxWidth: '100%',
+      margin: '4px 0 0 0', padding: '0 2px', background: 'transparent', border: 'none',
+      fontSize: '12px', lineHeight: '1.5', fontWeight: '400',
       color: col, fontStyle: 'normal', textAlign: 'left',
       wordBreak: 'break-word', whiteSpace: 'pre-wrap',
       cursor: kind === 'err' ? 'pointer' : 'auto', userSelect: 'text',
@@ -652,22 +657,18 @@
     line.className = LINE_CLASS;
     line.setAttribute('data-iirose-tr', kind || 'ok');
     const tag = imp('span', {
-      color: '#7f98b0', fontSize: '10px', fontWeight: '400', fontStyle: 'normal',
-      marginRight: '5px', letterSpacing: '0.5px',
-    }, t('tag', store.conf.target) + (kind === 'err' ? '×' : ''));
+      color: '#7f98b0', fontSize: '11px', fontWeight: '400', fontStyle: 'normal', marginRight: '4px',
+    }, t('tag', store.conf.target) + (kind === 'err' ? '× ' : ' '));
     line.appendChild(tag);
     line.appendChild(imp('span', {
-      color: col, fontSize: '12px', fontWeight: '400', fontStyle: 'normal', lineHeight: '1.55',
+      color: col, fontSize: '12px', fontWeight: '400', fontStyle: 'normal', lineHeight: '1.5',
     }, text));
     if (kind === 'err' && onRetry) onPress(line, onRetry);
     return line;
   }
   function placeLine(unit, line) {
-    // 优先放在整个消息框（.roomChatContentBox）下面，不塞进气泡里
-    let anchor = unit;
-    try { const box = unit.closest && unit.closest('.roomChatContentBox'); if (box) anchor = box; } catch (e) { }
-    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(line, anchor.nextSibling);
-    else if (unit && unit.parentNode) unit.parentNode.insertBefore(line, unit.nextSibling);
+    // 放在正文容器后面（消息框内部、原文正下方）
+    if (unit && unit.parentNode) unit.parentNode.insertBefore(line, unit.nextSibling);
     else return false;
     unit.__trLine = line;
     return true;

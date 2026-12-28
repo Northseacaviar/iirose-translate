@@ -128,6 +128,14 @@ t('detectLang：拉丁语系按常用词区分', () => {
   eq(L.detectLang('Ciao, grazie mille'), 'it');
   eq(L.detectLang('Xin chào bạn, cảm ơn'), 'vi');
 });
+t('detectLang：混语消息按字符数最多的语言判', () => {
+  eq(L.detectLang('你好 hello'), 'en');               // 拉丁 5 > 汉字 2（hello 在英文词表里）
+  eq(L.detectLang('你好世界你好 hello'), 'zh');        // 汉字 6 > 拉丁 5
+  eq(L.detectLang('hello 你好世界你好'), 'zh');        // 位置无关
+  eq(L.detectLang('配置key的时候让dsh给你弹api的配置文件，你填key进去就好了'), 'zh');
+  eq(L.detectLang('github就有发行版'), 'latin');       // 拉丁 6 > 汉字 5，词表认不出具体语种
+  eq(L.detectLang('Привет друзья hi'), 'ru');          // 西里尔 12 > 拉丁 2
+});
 t('shouldTranslate：同母语跳过、异语言翻译、无字母跳过', () => {
   eq(L.shouldTranslate('你好', 'zh-CN'), false);
   eq(L.shouldTranslate('你好', 'zh-TW'), false);
