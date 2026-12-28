@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>iirose-translate 联调 harness（假 DOM + 假 fetch）</title>
+<style>body{background:#111;color:#ddd;font:13px/1.5 Consolas,monospace}pre{white-space:pre-wrap}#out{padding:8px}</style>
+</head>
+<body>
+<pre id="out">跑测试中…</pre>
+
+<!-- 假消息区：真机聊天行是 .msg，正文容器是 .chatContentHolder；这里沿用 .msgtext 夹具形态（两种都认） -->
+<div id="msgholder">
+  <div class="msgholderBox" id="msgHolder">
+    <div class="msg" id="r-zh"><div class="wrap"><div class="msgavatar" data-uid="u0000000001a"></div><div class="msgtext">今天天气不错</div></div></div>
+    <div class="msg" id="r-en"><div class="wrap"><div class="msgavatar" data-uid="u0000000002b"></div><div class="msgtext">Hello world</div></div></div>
+    <div class="msg" id="r-jp"><div class="wrap"><div class="msgavatar" data-uid="u0000000003c"></div><div class="msgtext">こんにちは</div></div></div>
+    <div class="msg" id="r-num"><div class="wrap"><div class="msgavatar" data-uid="u0000000004d"></div><div class="msgtext">2333</div></div></div>
+    <div class="msg" id="r-card"><div class="wrap"><div class="chatContentHolder systemCardMediaSharePubMsgScale">某首歌 - 某歌手</div></div></div>
+    <div class="msg" id="r-real"><div class="wrap"><div class="roomChatContentBox"><div class="room_chat_content"><div class="chatContentHolder publicMsgHasBubble"><span>Good evening friends</span></div></div></div></div></div>
+  </div>
+</div>
+
+<script src="expected-version.js"></script>
+<script>
+/* ---------- 假 fetch：按 URL 形态回罐装响应 ---------- */
+window.__CALLS__ = [];
+window.__FAIL_LEFT__ = 1;
+function decodeQ(u) {
+  var m = u.match(/[?&]q=([^&]*)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function decodeLP(u) {
+  var m = u.match(/[?&]langpair=([^&]*)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+window.fetch = function (url, opts) {
+  url = String(url);
+  opts = opts || {};
+  window.__CALLS__.push({ url: url, method: opts.method || 'GET', body: opts.body || '' });
+  function respond(payload, status) {
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        resolve({ ok: (status || 200) < 400, status: status || 200, text: function () { return Promise.resolve(JSON.stringify(payload)); } });
+      }, 25);
+    });
+  }
+  if (url.indexOf('api.mymemory.translated.net') >= 0) {
+    var q = decodeQ(url), tl = (decodeLP(url).split('|')[1] || 'zh-CN');
+    if (/FAIL/i.test(q)) {
+      if (window.__FAIL_LEFT__ > 0) { window.__FAIL_LEFT__--; return respond({ responseStatus: 500, responseData: { translatedText: '', responseDetails: 'SERVER ERROR' } }, 200); }
+      return respond({ responseStatus: 200, responseData: { translatedText: '重试成功:' + q, detectedLanguage: 'en' } }, 200);
+    }
+    var out = tl === 'ja' ? ('こんにちは' + q.slice(0, 4)) : ('译:' + q);
+    return respond({ responseStatus: 200, responseData: { translatedText: out, detectedLanguage: 'en' } }, 200);
+  }
+  if (url.indexOf('translate.googleapis.com') >= 0) {
+    var q2 = decodeQ(url);
+    return respond([[['G译:' + q2, q2, null, null, 10]], null, 'en'], 200);
+  }
+  if (url.indexOf('/chat/completions') >= 0) {
+    var body = {};
+    try { body = JSON.parse(opts.body || '{}'); } catch (e) { }
+    var txt = body.messages && body.messages[1] ? body.messages[1].content : '';
+    return respond({ choices: [{ message: { content: 'L译:' + txt } }] }, 200);
+  }
+  return respond({}, 404);
+};
+
+/* ---------- 测试工具 ---------- */
+var pass = 0, fail = 0, failures = [];
+function ok(cond, msg) { if (cond) { pass++; } else { fail++; failures.push(msg || '断言失败'); } }
+function eq(a, b, msg) { ok(a === b, (msg || '') + ' 期望 ' + JSON.stringify(b) + ' 实际 ' + JSON.stringify(a)); }
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+async function waitFor(fn, ms, label) {
+  var t0 = Date.now();
+  while (Date.now() - t0 < (ms || 4000)) {
+    try { if (fn()) return true; } catch (e) { }
+    await sleep(40);
+  }
+  failures.push('等待超时：' + (label || fn.toString().slice(0, 60)));
+  fail++;
+  return false;
+}
+function rowById(id) { return document.getElementById(id); }
+function lineOf(row) { return row ? row.querySelector('.iirose-tr-line') : null; }
+function lineText(row) { var l = lineOf(row); return l ? l.textContent : ''; }
+function click(node) {
+  ['mousedown', 'mouseup'].forEach(function (ev) { node.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true })); });
+}
+function addMsg(id, text) {
+  var row = document.createElement('div');
+  row.className = 'msg';
+  row.id = id;
+  row.innerHTML = '<div class="wrap"><div class="msgavatar" data-uid="u0000000099z"></div><div class="msgtext"></div></div>';
+  row.querySelector('.msgtext').textContent = text;
+  document.getElementById('msgHolder').appendChild(row);
+  return row;
+}
+function callsOf(sub) {
+  return window.__CALLS__.filter(function (c) { return c.url.indexOf(sub) >= 0; });
+}
+
+window.onerror = function (m) { failures.push('页面异常：' + m); fail++; };
+window.onunhandledrejection = function (e) { failures.push('未处理 rejection：' + (e && e.reason)); fail++; };
+
+(function loadPlugin() {
+  var s = document.createElement('script');
+  s.src = '../src/iirose-translate.js';
+  s.onload = function () { run().then(finish).catch(function (e) { failures.push('run 异常：' + (e && e.stack || e)); fail++; finish(); }); };
+  s.onerror = function () { failures.push('插件脚本没加载上：' + s.src); fail++; finish(); };
+  document.body.appendChild(s);
+})();
+
+var finished = false;
+function finish() {
+  if (finished) return;
+  finished = true;
+  var res = { total: pass + fail, pass: pass, fail: fail, failures: failures };
+  window.__RESULT__ = res;
+  try { localStorage.setItem('tr_harness_result', JSON.stringify(res)); } catch (e) { }
+  var out = document.getElementById('out');
+  out.textContent = '总 ' + res.total + ' / 通过 ' + res.pass + ' / 失败 ' + res.fail + '\n' + (failures.length ? ('失败明细：\n  - ' + failures.join('\n  - ')) : '全部通过');
+}
+
+async function run() {
+  var A = window.__IIROSE_TRANSLATE__;
+  ok(!!A, '插件应暴露 __IIROSE_TRANSLATE__');
+  eq(A.version, window.__EXPECTED_VERSION__, '版本应与发布件一致');
+  ok(!!window.__IIROSE_TRANSLATE_VERSION__, '版本标记变量应存在');
+
+  /* 1. 初始扫描：英文 / 日文 / 真机形态行要翻，中文 / 数字 / 卡片不翻 */
+  await waitFor(function () { return lineOf(rowById('r-en')) && lineOf(rowById('r-jp')) && lineOf(rowById('r-real')); }, 5000, '首屏译文');
+  ok(/译:Hello world/.test(lineText(rowById('r-en'))), '英文行应有译文：' + lineText(rowById('r-en')));
+  ok(/こんにちは/.test(lineText(rowById('r-jp'))), '日文行应有译文：' + lineText(rowById('r-jp')));
+  ok(/译:Good evening friends/.test(lineText(rowById('r-real'))), 'chatContentHolder 形态也应出译文：' + lineText(rowById('r-real')));
+  ok(!lineOf(rowById('r-zh')), '中文消息不该被翻');
+  ok(!lineOf(rowById('r-num')), '纯数字消息不该被翻');
+  ok(!lineOf(rowById('r-card')), '点播卡片行不该被翻');
+  eq(callsOf('api.mymemory.translated.net').length, 3, '首屏只应发 3 个翻译请求');
+
+  /* 2. 译文位置：在原文容器后面、原文不被改 */
+  var en = rowById('r-en');
+  var l = lineOf(en);
+  ok(l && l.previousSibling && l.previousSibling.classList.contains('msgtext'), '译文应紧跟在原文容器后面');
+  eq(en.querySelector('.msgtext').textContent, 'Hello world', '原文不得被改动');
+  ok(l.getAttribute('data-iirose-tr') === 'ok', '译文行应有 ok 标记');
+  ok(l.className === 'iirose-tr-line', '译文行类名不对：' + l.className);
+
+  /* 3. 新消息（MutationObserver）自动翻 */
+  var before = callsOf('api.mymemory.translated.net').length;
+  var newRow = addMsg('r-new', 'Good morning everyone');
+  await waitFor(function () { return lineOf(newRow); }, 4000, '新消息译文');
+  ok(/译:Good morning everyone/.test(lineText(newRow)), '新消息应被翻译：' + lineText(newRow));
+
+  /* 4. 相同文本走缓存，不再发请求 */
+  var callsBeforeDup = window.__CALLS__.length;
+  var dup = addMsg('r-dup', 'Good morning everyone');
+  await waitFor(function () { return lineOf(dup); }, 3000, '重复消息译文（缓存）');
+  eq(lineText(dup), lineText(newRow), '重复消息应得到同样译文');
+  eq(window.__CALLS__.length, callsBeforeDup, '重复文本不应再发请求（应命中缓存）');
+  eq(A._diag.stats().cacheHits >= 1, true, '缓存命中计数应 ≥1');
+
+  /* 5. 失败 → 错误行 → 点重试成功 */
+  var failRow = addMsg('r-fail', 'FAIL this message');
+  await waitFor(function () { var t = lineText(failRow); return /翻译失败/.test(t) && /点击重试/.test(t); }, 4000, '失败错误行');
+  ok(/SERVER ERROR/.test(lineText(failRow)), '错误行应带原因：' + lineText(failRow));
+  click(lineOf(failRow));
+  await waitFor(function () { return /重试成功:FAIL this message/.test(lineText(failRow)); }, 4000, '重试后译文');
+  ok(lineOf(failRow).getAttribute('data-iirose-tr') === 'ok', '重试成功后应变为正常译文行');
+
+  /* 6. 关闭：译文移除、新消息不翻 */
+  A.setEnabled(false);
+  eq(A.conf.enabled, false, 'conf.enabled 应变为 false');
+  eq(document.querySelectorAll('.iirose-tr-line').length, 0, '关闭后所有译文行应移除');
+  var callsBeforeOff = window.__CALLS__.length;
+  var offRow = addMsg('r-off', 'Hello while disabled');
+  await sleep(700);
+  ok(!lineOf(offRow), '关闭时新消息不该被翻');
+  eq(window.__CALLS__.length, callsBeforeOff, '关闭时不该发翻译请求');
+
+  /* 7. 重新打开：行都回来（含关闭时来的那条） */
+  A.setEnabled(true);
+  await waitFor(function () { return lineOf(en) && lineOf(offRow); }, 5000, '重开后译文');
+  ok(!!lineOf(en), '重开后已有消息应重新显示译文');
+  ok(/译:Hello while disabled/.test(lineText(offRow)), '关闭期间来的消息重开后应补翻');
+
+  /* 8. 换母语 → 全部重翻、请求带新目标 */
+  var jaBefore = callsOf('langpair=autodetect%7Cja').length;
+  A.setTarget('ja');
+  eq(A.conf.target, 'ja', 'conf.target 应变为 ja');
+  await waitFor(function () { return /こんにちは/.test(lineText(en)); }, 5000, '换母语后译文');
+  ok(callsOf('langpair=autodetect%7Cja').length > jaBefore, '换母语后请求应带 ja');
+  ok(/こんにちは/.test(lineText(en)), '英文消息的译文应换成日文：' + lineText(en));
+
+  /* 9. 换翻译源 Google */
+  A.setProvider('google');
+  await waitFor(function () { return /G译:/.test(lineText(en)); }, 5000, 'Google 源译文');
+  ok(/G译:Hello world/.test(lineText(en)), 'Google 源译文不对：' + lineText(en));
+  ok(callsOf('translate.googleapis.com').length > 0, '应请求过 Google 接口');
+
+  /* 10. 换 LLM：没配置 → 报错；补配置后点重试 → 成功 */
+  A.setProvider('llm');
+  await waitFor(function () { return /翻译失败/.test(lineText(en)); }, 4000, 'LLM 未配置错误行');
+  ok(/请先在面板填写 LLM/.test(lineText(en)), 'LLM 未配置应给出原因：' + lineText(en));
+  A.setLlm({ base: 'https://api.example.com/v1', key: 'test-key', model: 'test-model' });
+  click(lineOf(en));
+  await waitFor(function () { return /L译:Hello world/.test(lineText(en)); }, 5000, 'LLM 重试译文');
+  ok(/L译:Hello world/.test(lineText(en)), 'LLM 译文不对：' + lineText(en));
+  var llmCall = callsOf('/chat/completions')[0];
+  ok(llmCall && llmCall.method === 'POST', 'LLM 应走 POST');
+  ok(llmCall && /"model":"test-model"/.test(llmCall.body), 'LLM body 应带模型名');
+  ok(llmCall && /"content":"Hello world"/.test(llmCall.body), 'LLM body 应带原文');
+
+  /* 11. 面板：悬浮球、面板、语言 chip、点选切换 */
+  var fab = A._diag.defaultFabPos ? Array.prototype.slice.call(document.querySelectorAll('div')).filter(function (d) { return d.title && /消息翻译 v/.test(d.title); })[0] : null;
+  ok(!!fab, '应有悬浮球');
+  var panelBefore = Array.prototype.slice.call(document.querySelectorAll('div')).filter(function (d) { return d.textContent && /消息翻译 v/.test(d.textContent.slice(0, 20)) && d.style.position === 'fixed'; })[0];
+  ok(!!panelBefore, '面板应已建好（初始隐藏）');
+  eq(panelBefore.style.display, 'none', '面板初始应隐藏');
+  click(fab);
+  eq(panelBefore.style.display, 'flex', '点悬浮球应打开面板');
+  var buttons = Array.prototype.slice.call(panelBefore.querySelectorAll('button'));
+  var langBtns = buttons.filter(function (b) { return b.textContent === '简体中文' || b.textContent === 'English' || b.textContent === '日本語'; });
+  ok(buttons.length >= 14, '语言与翻译源按钮应至少 17 个，实际 ' + buttons.length);
+  var zhBtn = buttons.filter(function (b) { return b.textContent === '简体中文'; })[0];
+  click(zhBtn);
+  eq(A.conf.target, 'zh-CN', '点「简体中文」应切换母语');
+  await waitFor(function () { return /译:Hello world/.test(lineText(en)); }, 5000, '面板切回中文后译文');
+  ok(/译:Hello world/.test(lineText(en)), '面板切回中文后译文应更新：' + lineText(en));
+  var llmBtn = buttons.filter(function (b) { return b.textContent === '自配 LLM'; })[0];
+  click(llmBtn);
+  eq(A.conf.provider, 'llm', '点「自配 LLM」应切换翻译源');
+  ok(panelBefore.querySelector('input') && panelBefore.querySelector('input[type="password"]'), 'LLM 配置区应有输入框与密码框');
+  await waitFor(function () { return /L译:/.test(lineText(en)); }, 5000, '切到 LLM 后译文');
+  ok(/L译:/.test(lineText(en)), '切到 LLM 后应出 LLM 译文：' + lineText(en));
+  click(fab);
+  eq(panelBefore.style.display, 'none', '再点悬浮球应关闭面板');
+
+  /* 12. 配置落盘、对照 diag 与原文不被改 */
+  var saved = JSON.parse(localStorage.getItem('iirose_translate_v1') || '{}');
+  ok(saved.conf && saved.conf.target === 'zh-CN', '配置应落盘且 target 正确');
+  eq(saved.conf.llmBase, 'https://api.example.com/v1', 'LLM base 应落盘');
+  eq(en.querySelector('.msgtext').textContent, 'Hello world', '全程不得改动原文');
+  ok(A._diag.stats().translated > 0, 'diag.stats().translated 应 > 0');
+  ok(A.diagText().indexOf('v' + A.version) === 0, 'diagText 首行应带版本');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,1081 @@
+/*! 消息翻译 v0.1.0 */
+(function () {
+  'use strict';
+
+  const VERSION = '0.1.0';
+  const VERSION_CODE = 1;          // 官方规范要求：数字版本号，每次发布递增 1
+  try { window.__IIROSE_TRANSLATE_VERSION__ = VERSION; } catch (e) { }
+  try { window.__IIROSE_TRANSLATE_INITED__ = true; } catch (e) { }
+  if (window.__IIROSE_TRANSLATE__) return;   // 幂等：重复注入只跑一次
+
+  const STORE_KEY = 'iirose_translate_v1';
+  const TAG = '[翻译]';
+
+  /* ==========================================================================
+   * STORAGE：官方插件形态（Ext.Service）与存储适配
+   *   有官方运行时 → 走 instance.settings；没有 → 退回 localStorage。
+   * ========================================================================== */
+  // #region STORAGE
+  const PKG_NAME = 'Northseacaviar.iiroseTranslate';
+  const PKG_META = {
+    name: '消息翻译',
+    author: 'Northseacaviar',
+    privacy: '在浏览器本地读取聊天消息文字，发送给所选的翻译服务（默认 MyMemory）以生成译文；不修改消息、不上报给插件作者。设置保存在插件自己的存储里。',
+    versionName: VERSION,
+    versionCode: VERSION_CODE,
+    description: '自动识别不同语言的消息并翻译成你选的母语，译文显示在原消息下方。',
+    outerLoad: '',
+    icon: '', cover: '', poster: '',
+    device: '*',
+    runAt: 'allReady',
+  };
+
+  let service = null;
+  try {
+    if (typeof Ext !== 'undefined' && Ext && Ext.Service && typeof Ext.Service.install === 'function') {
+      service = Ext.Service.install(PKG_NAME, PKG_META);
+    }
+  } catch (e) { service = null; }
+
+  const storageMode = service ? 'service' : 'local';
+  const storageLabel = () => (service ? '官方 settings' : '本地注入（localStorage）');
+
+  function storageRead(key) {
+    try {
+      if (service) { const v = service.settings(key); return v === undefined ? null : v; }
+      return localStorage.getItem(key);
+    } catch (e) { storageWarn('读取存储', e); return null; }
+  }
+  function storageWrite(key, text) {
+    try {
+      if (service) service.settings(key, text); else localStorage.setItem(key, text);
+      return null;
+    } catch (e) { return e || new Error('unknown'); }
+  }
+  function storageRemove(key) {
+    try {
+      if (service) { if (typeof service.removeSettings === 'function') service.removeSettings(key); }
+      else localStorage.removeItem(key);
+      return null;
+    } catch (e) { return e || new Error('unknown'); }
+  }
+  function storageText(v) {
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'string') return v;
+    try { return JSON.stringify(v); } catch (e) { return null; }
+  }
+  function storageWarn(where, e) {
+    try { console.warn(TAG, where, (e && e.message) || e); } catch (_) { }
+  }
+  // #endregion STORAGE
+
+  /* ==========================================================================
+   * CORE：纯数据层（不碰 DOM / window，可被 tests/core.test.js 单独 extract 跑）
+   * ========================================================================== */
+  // #region CORE
+  const CONF_VERSION = 1;
+
+  const LANGS = [
+    { code: 'zh-CN', name: '简体中文' },
+    { code: 'zh-TW', name: '繁體中文' },
+    { code: 'en', name: 'English' },
+    { code: 'ja', name: '日本語' },
+    { code: 'ko', name: '한국어' },
+    { code: 'ru', name: 'Русский' },
+    { code: 'fr', name: 'Français' },
+    { code: 'de', name: 'Deutsch' },
+    { code: 'es', name: 'Español' },
+    { code: 'pt', name: 'Português' },
+    { code: 'it', name: 'Italiano' },
+    { code: 'vi', name: 'Tiếng Việt' },
+    { code: 'th', name: 'ไทย' },
+    { code: 'ar', name: 'العربية' },
+  ];
+  const PROVIDERS = [
+    { id: 'mymemory', name: 'MyMemory（免费）' },
+    { id: 'google', name: 'Google（免费）' },
+    { id: 'llm', name: '自配 LLM' },
+  ];
+  const LATIN_LANGS = ['en', 'fr', 'de', 'es', 'pt', 'it', 'vi'];
+
+  function defaultConf() {
+    return {
+      confVersion: CONF_VERSION,
+      enabled: true,
+      target: 'zh-CN',
+      provider: 'mymemory',
+      llmBase: '',
+      llmKey: '',
+      llmModel: '',
+      fab: null,        // { left, top } 用户拖到的位置
+      panel: null,
+    };
+  }
+
+  function isValidLang(code) {
+    for (let i = 0; i < LANGS.length; i++) if (LANGS[i].code === code) return true;
+    return false;
+  }
+  function isProvider(id) {
+    for (let i = 0; i < PROVIDERS.length; i++) if (PROVIDERS[i].id === id) return true;
+    return false;
+  }
+  function langName(code) {
+    for (let i = 0; i < LANGS.length; i++) if (LANGS[i].code === code) return LANGS[i].name;
+    return String(code || '');
+  }
+  function providerName(id) {
+    for (let i = 0; i < PROVIDERS.length; i++) if (PROVIDERS[i].id === id) return PROVIDERS[i].name;
+    return String(id || '');
+  }
+  function posOf(v) {
+    if (!v || typeof v !== 'object') return null;
+    const l = Number(v.left), t = Number(v.top);
+    if (!isFinite(l) || !isFinite(t)) return null;
+    return { left: Math.round(l), top: Math.round(t) };
+  }
+
+  function normalizeConf(raw) {
+    const c = defaultConf();
+    if (!raw || typeof raw !== 'object') return c;
+    if (typeof raw.enabled === 'boolean') c.enabled = raw.enabled;
+    if (isValidLang(raw.target)) c.target = raw.target;
+    if (isProvider(raw.provider)) c.provider = raw.provider;
+    if (typeof raw.llmBase === 'string') c.llmBase = raw.llmBase.slice(0, 500);
+    if (typeof raw.llmKey === 'string') c.llmKey = raw.llmKey.slice(0, 500);
+    if (typeof raw.llmModel === 'string') c.llmModel = raw.llmModel.slice(0, 100);
+    c.fab = posOf(raw.fab);
+    c.panel = posOf(raw.panel);
+    return c;
+  }
+
+  /* ---- 文本清理 ---- */
+  function cleanChatText(raw) {
+    let s = String(raw == null ? '' : raw);
+    s = s.replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, '');
+    s = s.replace(/[ \t\r\n]+/g, ' ').trim();
+    return s;
+  }
+  function cleanText(raw) {
+    let s = cleanChatText(raw);
+    s = s.replace(/https?:\/\/\S+/gi, ' ');
+    s = s.replace(/[ \t]+/g, ' ').trim();
+    return s;
+  }
+
+  /* ---- 语种识别：按文字系统 + 拉丁语常用词打分（纯启发式，不联网） ---- */
+  function mkSet(arr) { const o = {}; for (let i = 0; i < arr.length; i++) o[arr[i]] = 1; return o; }
+  const STOP = {
+    en: mkSet('the and you is are to of in it that this what for on with have not be was i my me do does can will how why where hello hi thanks thank yes no please good morning night im dont its youre'.split(' ')),
+    fr: mkSet('le la les de des du un une et est je tu il elle nous vous ils pas que qui dans pour avec sur bonjour merci oui non suis est ce cest quoi comment pourquoi bien tres beaucoup'.split(' ')),
+    de: mkSet('der die das und ist ich du er sie es wir ihr nicht mit von zu den dem ein eine auf fur wie was hallo danke ja nein bin habe guten morgen'.split(' ')),
+    es: mkSet('el la los las de que y en un una es por con para no se del al como pero mas hola gracias si estoy tengo eres buenos dias buenas'.split(' ')),
+    pt: mkSet('o a os as de que e em um uma para com nao se do da como mas mais ola obrigado obrigada sim estou tenho voce bom dia'.split(' ')),
+    it: mkSet('il lo la gli le di che e in un una per con non si del al come ma piu ciao grazie sono ho sei buongiorno buonasera'.split(' ')),
+    vi: mkSet('va la cua co khong toi ban anh em chung mot nhung duoc nay do cho voi xin chao cam on vang dung sao nhieu lam'.split(' ')),
+  };
+
+  function cnt(text, re) { const m = text.match(re); return m ? m.length : 0; }
+  const RE_HAN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
+  const RE_KANA = /[\u3040-\u30ff\u31f0-\u31ff]/g;
+  const RE_HANGUL = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g;
+  const RE_CYR = /[\u0400-\u04ff]/g;
+  const RE_GREK = /[\u0370-\u03ff]/g;
+  const RE_ARAB = /[\u0600-\u06ff\u0750-\u077f]/g;
+  const RE_THAI = /[\u0e00-\u0e7f]/g;
+  const RE_DEV = /[\u0900-\u097f]/g;
+  const RE_LATIN = /[A-Za-z\u00c0-\u024f\u1e00-\u1eff]/g;
+
+  function latinDetect(text) {
+    const words = String(text || '').toLowerCase().match(/[a-z\u00c0-\u024f\u1e00-\u1eff]+/g) || [];
+    if (!words.length) return '';
+    let best = '', bs = 0;
+    for (let i = 0; i < LATIN_LANGS.length; i++) {
+      const lg = LATIN_LANGS[i], set = STOP[lg];
+      let s = 0;
+      for (let j = 0; j < words.length; j++) if (set[words[j]]) s++;
+      if (s > bs) { bs = s; best = lg; }
+    }
+    if (bs >= 1) return best;
+    // 特殊字符/声调符号兜底
+    if (/[ăâđêôơưịụọạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/.test(text)) return 'vi';
+    if (/[ñ¿¡]/.test(text)) return 'es';
+    if (/[ãõ]/.test(text)) return 'pt';
+    return '';
+  }
+
+  function detectLang(raw) {
+    const t = String(raw || '');
+    const han = cnt(t, RE_HAN), kana = cnt(t, RE_KANA), hg = cnt(t, RE_HANGUL),
+      cyr = cnt(t, RE_CYR), gr = cnt(t, RE_GREK), ar = cnt(t, RE_ARAB),
+      th = cnt(t, RE_THAI), dev = cnt(t, RE_DEV), lat = cnt(t, RE_LATIN);
+    const total = han + kana + hg + cyr + gr + ar + th + dev + lat;
+    if (!total) return null;
+    const cjk = han + kana;
+    let max = Math.max(cjk, hg, cyr, gr, ar, th, dev, lat);
+    if (cjk === max && cjk > 0) return kana > 0 ? 'ja' : 'zh';
+    if (hg === max) return 'ko';
+    if (cyr === max) return 'ru';
+    if (gr === max) return 'el';
+    if (ar === max) return 'ar';
+    if (th === max) return 'th';
+    if (dev === max) return 'hi';
+    return latinDetect(t) || 'latin';
+  }
+
+  function baseLang(code) { return String(code || '').toLowerCase().split('-')[0]; }
+
+  function shouldTranslate(raw, target) {
+    const t = cleanText(raw);
+    if (!t || t.length < 2) return false;
+    const lang = detectLang(t);
+    if (!lang) return false;
+    const tb = baseLang(target);
+    if (lang === 'latin') return LATIN_LANGS.indexOf(tb) < 0;   // 拉丁文认不准语种时：母语是拉丁语系就不翻
+    if (lang === 'zh') return tb !== 'zh';
+    return lang !== tb;
+  }
+
+  /* ---- 长文分块 ---- */
+  function chunkText(raw, max) {
+    const text = String(raw || '');
+    const lim = max || 450;
+    if (text.length <= lim) return [text];
+    const segs = text.match(/[^。！？.!?\n]+[。！？.!?\n]*/g) || [text];
+    const out = [];
+    let cur = '';
+    for (let i = 0; i < segs.length; i++) {
+      let s = segs[i];
+      if ((cur + s).length > lim && cur) { out.push(cur); cur = ''; }
+      while (s.length > lim) {
+        out.push(s.slice(0, lim));
+        s = s.slice(lim);
+      }
+      cur += s;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [text];
+  }
+
+  /* ---- 翻译源：MyMemory ---- */
+  function mymemoryUrl(text, target) {
+    return 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) +
+      '&langpair=' + encodeURIComponent('autodetect|' + target);
+  }
+  function parseMyMemory(res, target) {
+    let j = res;
+    if (typeof j === 'string') { try { j = JSON.parse(j); } catch (e) { return { ok: false, error: '返回不是 JSON' }; } }
+    if (!j || typeof j !== 'object') return { ok: false, error: '返回为空' };
+    const rd = j.responseData || {};
+    const dt = String(rd.translatedText || '');
+    const status = Number(j.responseStatus || 0);
+    if (j.quotaFinished || /MYMEMORY WARNING/i.test(dt)) return { ok: false, error: '免费额度已用完' };
+    if (status !== 200 || !dt) return { ok: false, error: String(rd.responseDetails || ('HTTP ' + status)) };
+    const det = rd.detectedLanguage || '';
+    if (det && baseLang(det) === baseLang(target)) return { ok: true, same: true, text: '', detected: det };
+    return { ok: true, text: dt, detected: det };
+  }
+
+  /* ---- 翻译源：Google gtx ---- */
+  function googleUrl(text, target) {
+    return 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl=' +
+      encodeURIComponent(target) + '&q=' + encodeURIComponent(text);
+  }
+  function parseGoogle(res, target) {
+    let j = res;
+    if (typeof j === 'string') { try { j = JSON.parse(j); } catch (e) { return { ok: false, error: '返回不是 JSON' }; } }
+    if (!Array.isArray(j) || !Array.isArray(j[0])) return { ok: false, error: '返回形状不认识' };
+    let out = '';
+    for (let i = 0; i < j[0].length; i++) {
+      const seg = j[0][i];
+      if (seg && typeof seg[0] === 'string') out += seg[0];
+    }
+    out = out.trim();
+    const det = typeof j[2] === 'string' ? j[2] : '';
+    if (!out) return { ok: false, error: '返回为空' };
+    if (det && baseLang(det) === baseLang(target)) return { ok: true, same: true, text: '', detected: det };
+    return { ok: true, text: out, detected: det };
+  }
+
+  /* ---- 翻译源：OpenAI 兼容 LLM ---- */
+  function llmEndpoint(base) {
+    let b = String(base || '').trim().replace(/\/+$/, '');
+    if (!b) return '';
+    if (/\/chat\/completions$/i.test(b)) return b;
+    if (/\/v\d+(beta)?$/i.test(b)) return b + '/chat/completions';
+    return b + '/v1/chat/completions';
+  }
+  function llmBody(text, target, model) {
+    return JSON.stringify({
+      model: model || 'deepseek-chat',
+      temperature: 0,
+      stream: false,
+      messages: [
+        { role: 'system', content: 'You are a translation engine. Translate the user message into ' + langName(target) + ' (' + target + '). Output only the translation, no quotes, no notes. If the message is already in the target language, output exactly __SAME__.' },
+        { role: 'user', content: text },
+      ],
+    });
+  }
+  function parseLlm(res) {
+    let j = res;
+    if (typeof j === 'string') { try { j = JSON.parse(j); } catch (e) { return { ok: false, error: '返回不是 JSON' }; } }
+    if (!j || typeof j !== 'object') return { ok: false, error: '返回为空' };
+    if (j.error) return { ok: false, error: String(j.error.message || j.error) };
+    const ch = j.choices && j.choices[0];
+    const c = ch && ch.message && ch.message.content;
+    if (typeof c !== 'string' || !c.trim()) return { ok: false, error: 'LLM 没有返回译文' };
+    const t = c.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim();
+    if (t === '__SAME__') return { ok: true, same: true, text: '' };
+    return { ok: true, text: t };
+  }
+
+  function cacheKey(conf, text) {
+    return String(conf.provider || '') + '|' + String(conf.target || '') + '|' + String(text || '');
+  }
+  // #endregion
+
+  /* ==========================================================================
+   * 运行时：DOM / 网络 / 队列 / UI
+   * ========================================================================== */
+  const Z = 2147483000;
+  const FAB_SIZE = (typeof window !== 'undefined' && window.innerWidth < 520) ? 52 : 46;
+  const LINE_CLASS = 'iirose-tr-line';
+  const MAX_CONC = 2;
+  const REQ_GAP = 250;
+  const MAX_SCAN = 50;
+  const MAX_CACHE = 400;
+  const NET_TIMEOUT = 12000;
+
+  let store = { v: 1, conf: defaultConf() };
+  let ui = { fab: null, panel: null, status: null, stats: null, chips: null, prov: null, llmBox: null, enabledRow: null, closeBtn: null };
+  let obs = null;
+  let saveFailed = false;
+  let lastError = '';
+  const cache = new Map();
+  const Q = [];
+  let inflight = 0;
+  const stats = { translated: 0, skipped: 0, failed: 0, requests: 0, cacheHits: 0 };
+
+  function log() { try { if (console && console.log) console.log.apply(console, [TAG].concat(Array.prototype.slice.call(arguments))); } catch (e) { } }
+  function noteError(where, e) { try { lastError = where + ': ' + ((e && e.message) || e); console.warn(TAG, where, (e && e.message) || e); } catch (_) { } }
+
+  /* ---- 存储读写 ---- */
+  function loadStore() {
+    try {
+      const raw = storageText(storageRead(STORE_KEY));
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      store = { v: 1, conf: normalizeConf(o && o.conf) };
+    } catch (e) { noteError('读配置', e); }
+  }
+  function saveStore() {
+    const err = storageWrite(STORE_KEY, JSON.stringify({ v: 1, conf: store.conf }));
+    saveFailed = !!err;
+    if (err) noteError('写配置', err);
+  }
+
+  /* ---- DOM helpers ---- */
+  function el(tag, style, text) {
+    const n = document.createElement(tag);
+    if (style) for (const k in style) n.style[k] = style[k];
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function imp(tag, style, text) {
+    const n = document.createElement(tag);
+    if (style) for (const k in style) n.style.setProperty(k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase()), style[k], 'important');
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  const POINTER_MOUSE_GAP = 80;
+  function onPress(node, fn) {
+    let pressed = false, firedByGesture = false, lastPointerAt = 0;
+    const down = () => { pressed = true; firedByGesture = false; };
+    const up = () => { if (pressed) { fn(); firedByGesture = true; } pressed = false; };
+    const compat = () => (Date.now() - lastPointerAt) < POINTER_MOUSE_GAP;
+    node.addEventListener('pointerdown', () => { lastPointerAt = Date.now(); down(); });
+    node.addEventListener('pointerup', () => { lastPointerAt = Date.now(); up(); });
+    node.addEventListener('mousedown', () => { if (compat()) return; down(); });
+    node.addEventListener('mouseup', () => { if (compat()) return; up(); });
+    node.addEventListener('click', () => {
+      if (compat()) return;
+      if (firedByGesture) { firedByGesture = false; return; }
+      fn();
+    });
+    document.addEventListener('mouseup', () => { pressed = false; });
+    return node;
+  }
+
+  function clampToViewport(left, top, w, h) {
+    const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    const maxL = Math.max(4, vw - (w || FAB_SIZE) - 4), maxT = Math.max(4, vh - (h || FAB_SIZE) - 4);
+    return { left: Math.round(Math.min(Math.max(4, left), maxL)), top: Math.round(Math.min(Math.max(4, top), maxT)) };
+  }
+  function defaultFabPos() {
+    const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+    let left = vw - 60, top = vh - 260;
+    if (vw < 520) { left = vw - FAB_SIZE - 8; top = Math.round(vh / 2 - FAB_SIZE / 2); }
+    if (top < 8) top = vh - FAB_SIZE - 60;
+    return clampToViewport(left, top, FAB_SIZE, FAB_SIZE);
+  }
+
+  function makeDraggable(node, handle, onClick, onDrop) {
+    let sx = 0, sy = 0, ox = 0, oy = 0, moved = 0, dragging = false;
+    let gid = 0, ended = -1, usingPointer = false;
+    let ew = 0, eh = 0, vdx = 0, vdy = 0;
+    const DRAG_MIN = 5;
+    try { handle.style.touchAction = 'none'; } catch (_) { }
+    const start = (e) => {
+      if (e.pointerType === 'mouse' && e.button) return;
+      if (e.target && e.target.closest && e.target.closest('[data-tr-nodrag]')) return;
+      gid++; dragging = true; moved = 0;
+      sx = e.clientX; sy = e.clientY;
+      ox = node.offsetLeft; oy = node.offsetTop;
+      const r0 = node.getBoundingClientRect();
+      ew = r0.width || node.offsetWidth || 0; eh = r0.height || node.offsetHeight || 0;
+      vdx = r0.left - ox; vdy = r0.top - oy;
+      try { if (e.pointerId !== undefined && handle.setPointerCapture) handle.setPointerCapture(e.pointerId); } catch (_) { }
+      if (e.cancelable) e.preventDefault();
+    };
+    const move = (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
+      if (moved >= DRAG_MIN) {
+        const r = node.getBoundingClientRect();
+        const p = clampToViewport(ox + dx + vdx, oy + dy + vdy, r.width || ew, r.height || eh);
+        node.style.left = Math.round(p.left - vdx) + 'px';
+        node.style.top = Math.round(p.top - vdy) + 'px';
+      }
+    };
+    const end = () => {
+      if (!dragging || ended === gid) return;
+      ended = gid; dragging = false;
+      if (moved < DRAG_MIN) { if (onClick) onClick(); return; }
+      const r = node.getBoundingClientRect();
+      const p = clampToViewport(r.left, r.top, r.width || ew, r.height || eh);
+      const nl = Math.round(p.left - vdx), nt = Math.round(p.top - vdy);
+      if (nl !== node.offsetLeft || nt !== node.offsetTop) { node.style.left = nl + 'px'; node.style.top = nt + 'px'; }
+      if (onDrop) onDrop(node.offsetLeft, node.offsetTop);
+    };
+    handle.addEventListener('pointerdown', (e) => { usingPointer = true; start(e); });
+    handle.addEventListener('pointerup', () => { usingPointer = false; end(); });
+    handle.addEventListener('pointercancel', () => { dragging = false; ended = gid; });
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('mousedown', (e) => { if (usingPointer) return; start(e); });
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', () => { end(); });
+  }
+
+  /* ---- 消息行与文本 ---- */
+  function isInMsgBox(n) { return !!(n && n.closest && n.closest('.msgholderBox, #msgholder')); }
+  function getRows() {
+    const out = [];
+    let nodes;
+    try { nodes = document.querySelectorAll('.msgholderBox .msg, #msgholder .msg'); } catch (e) { return out; }
+    for (let i = 0; i < nodes.length; i++) {
+      if (out.indexOf(nodes[i]) < 0) out.push(nodes[i]);
+    }
+    return out;
+  }
+  function contentHolder(row) {
+    if (!row || !row.querySelector) return null;
+    try {
+      if (row.querySelector('[class*="systemCardMediaShare"]')) return null;   // 点播卡片不翻
+      return row.querySelector('.chatContentHolder') || row.querySelector('.msgtext');
+    } catch (e) { return null; }
+  }
+  function textOfRow(row) {
+    const h = contentHolder(row);
+    if (!h) return '';
+    return cleanChatText(h.textContent || '');
+  }
+  function removeRowLines(row) {
+    if (!row || !row.querySelectorAll) return;
+    const ls = row.querySelectorAll('.' + LINE_CLASS);
+    for (let i = 0; i < ls.length; i++) if (ls[i].parentNode) ls[i].parentNode.removeChild(ls[i]);
+  }
+  function rowHasLine(row) { return !!(row && row.querySelector && row.querySelector('.' + LINE_CLASS)); }
+
+  function buildLine(kind, text, onRetry) {
+    const line = imp('div', {
+      margin: '4px 0 0 0', padding: '0 2px', fontSize: '12px', lineHeight: '1.5',
+      color: kind === 'err' ? '#d08a6a' : '#93a1b0', fontStyle: 'normal',
+      wordBreak: 'break-word', whiteSpace: 'pre-wrap', textAlign: 'left',
+      cursor: kind === 'err' ? 'pointer' : 'auto', userSelect: 'text',
+    });
+    line.className = LINE_CLASS;
+    line.setAttribute('data-iirose-tr', kind || 'ok');
+    const tag = imp('span', { color: '#6b7785', fontSize: '11px', marginRight: '4px' }, kind === 'err' ? '译× ' : '译 ');
+    line.appendChild(tag);
+    line.appendChild(imp('span', null, text));
+    if (kind === 'err' && onRetry) onPress(line, onRetry);
+    return line;
+  }
+  function placeLine(row, line) {
+    const h = contentHolder(row);
+    if (h && h.parentNode) { h.parentNode.insertBefore(line, h.nextSibling); return true; }
+    row.appendChild(line);
+    return true;
+  }
+  function renderLine(row, text, kind, onRetry) {
+    if (!row || !document.documentElement.contains(row)) return;
+    removeRowLines(row);
+    placeLine(row, buildLine(kind, text, onRetry));
+  }
+  function clearAllLines() {
+    let lines;
+    try { lines = document.querySelectorAll('.' + LINE_CLASS); } catch (e) { lines = []; }
+    for (let i = 0; i < lines.length; i++) if (lines[i].parentNode) lines[i].parentNode.removeChild(lines[i]);
+    const rows = getRows();
+    for (let i = 0; i < rows.length; i++) {
+      rows[i].__trKey = ''; rows[i].__trQueuedKey = ''; rows[i].__trRetry = 0;
+    }
+    Q.length = 0;
+  }
+
+  /* ---- 网络 ---- */
+  function fetchJson(url, opts) {
+    return new Promise((resolve) => {
+      let done = false;
+      const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = setTimeout(() => { if (!done) { done = true; try { if (ctl) ctl.abort(); } catch (_) { } resolve({ ok: false, error: '超时' }); } }, NET_TIMEOUT);
+      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
+      try {
+        const init = Object.assign({ cache: 'no-store', credentials: 'omit' }, opts || {});
+        if (ctl) init.signal = ctl.signal;
+        fetch(url, init).then((resp) => {
+          return resp.text().then((txt) => {
+            if (!resp.ok) return finish({ ok: false, error: 'HTTP ' + resp.status });
+            let j;
+            try { j = JSON.parse(txt); } catch (e) { return finish({ ok: false, error: '返回不是 JSON' }); }
+            finish({ ok: true, json: j });
+          });
+        }).catch((e) => finish({ ok: false, error: (e && e.name === 'AbortError') ? '超时' : '网络错误' }));
+      } catch (e) { finish({ ok: false, error: '网络错误' }); }
+    });
+  }
+
+  async function requestOne(text, target, cfg) {
+    if (cfg.provider === 'google') {
+      const r = await fetchJson(googleUrl(text, target));
+      if (!r.ok) return r;
+      return parseGoogle(r.json, target);
+    }
+    if (cfg.provider === 'llm') {
+      const ep = llmEndpoint(cfg.llmBase);
+      if (!ep || !cfg.llmModel) return { ok: false, error: '请先在面板填写 LLM 接口地址与模型' };
+      const headers = { 'Content-Type': 'application/json' };
+      if (cfg.llmKey) headers['Authorization'] = 'Bearer ' + cfg.llmKey;
+      const r = await fetchJson(ep, { method: 'POST', headers: headers, body: llmBody(text, target, cfg.llmModel) });
+      if (!r.ok) return r;
+      return parseLlm(r.json);
+    }
+    const r = await fetchJson(mymemoryUrl(text, target));
+    if (!r.ok) return r;
+    return parseMyMemory(r.json, target);
+  }
+
+  async function doTranslate(text, target, cfg) {
+    const parts = chunkText(text, 450);
+    let out = '';
+    for (let i = 0; i < parts.length; i++) {
+      const r = await requestOne(parts[i], target, cfg);
+      if (!r.ok) return r;
+      if (r.same) return { ok: true, same: true, text: '' };
+      if (r.text) out += (out ? ' ' : '') + r.text;
+    }
+    if (!out.trim()) return { ok: false, error: '译文为空' };
+    return { ok: true, text: out.trim() };
+  }
+
+  function cacheSet(k, v) {
+    if (cache.has(k)) cache.delete(k);
+    cache.set(k, v);
+    while (cache.size > MAX_CACHE) {
+      const first = cache.keys().next();
+      if (first.done) break;
+      cache.delete(first.value);
+    }
+  }
+
+  /* ---- 队列 / 调度 ---- */
+  function scheduleRow(row) {
+    if (!row || row.nodeType !== 1 || !store.conf.enabled) return;
+    if (!isInMsgBox(row)) return;
+    if (row.classList && row.classList.contains(LINE_CLASS)) return;
+    const text = textOfRow(row);
+    if (!text) {
+      const n = row.__trRetry = (row.__trRetry || 0) + 1;
+      if (n <= 2) setTimeout(() => scheduleRow(row), 500);   // 内容可能晚一步才填好
+      return;
+    }
+    row.__trRetry = 0;
+    const conf = store.conf;
+    const key = conf.provider + '|' + conf.target + '|' + text;
+    if (row.__trKey === key) return;
+    if (row.__trKey && row.__trKey !== key) removeRowLines(row);
+    if (!shouldTranslate(text, conf.target)) {
+      row.__trKey = key;
+      stats.skipped++;
+      refreshStatus();
+      return;
+    }
+    row.__trKey = key;
+    const ck = cacheKey(conf, text);
+    if (cache.has(ck)) {
+      stats.cacheHits++;
+      const hit = cache.get(ck);
+      if (!hit.same && hit.text) renderLine(row, hit.text, 'ok', null);
+      return;
+    }
+    if (row.__trQueuedKey === key) return;
+    row.__trQueuedKey = key;
+    Q.push({
+      row: row, text: text, key: key, ck: ck, target: conf.target, provider: conf.provider,
+      cfg: { provider: conf.provider, target: conf.target, llmBase: conf.llmBase, llmKey: conf.llmKey, llmModel: conf.llmModel },
+    });
+    pump();
+  }
+
+  function pump() {
+    if (!store.conf.enabled || !Q.length || inflight >= MAX_CONC) return;
+    const job = Q.shift();
+    inflight++;
+    stats.requests++;
+    const fin = () => { inflight--; pump(); refreshStatus(); };
+    setTimeout(() => { runJob(job).then(fin, fin); }, REQ_GAP);
+    if (Q.length) setTimeout(pump, REQ_GAP);
+  }
+
+  async function runJob(job) {
+    let res;
+    try { res = await doTranslate(job.text, job.target, job.cfg); }
+    catch (e) { res = { ok: false, error: (e && e.message) || '异常' }; }
+    job.row.__trQueuedKey = '';
+    if (!document.documentElement.contains(job.row)) return;
+    if (!store.conf.enabled) return;
+    const cur = store.conf;
+    if (cur.provider !== job.provider || cur.target !== job.target) return;   // 配置变了，旧结果作废
+    if (job.row.__trKey !== job.key) return;
+    if (res.ok && res.same) { stats.skipped++; return; }
+    if (res.ok && res.text) {
+      cacheSet(job.ck, { text: res.text });
+      renderLine(job.row, res.text, 'ok', null);
+      stats.translated++;
+      return;
+    }
+    stats.failed++;
+    lastError = res.error || '未知错误';
+    const row = job.row;
+    renderLine(row, '翻译失败（' + lastError + '）· 点击重试', 'err', () => {
+      row.__trKey = ''; row.__trQueuedKey = ''; removeRowLines(row); scheduleRow(row);
+    });
+  }
+
+  function rescanAll() {
+    if (!store.conf.enabled) return;
+    const rows = getRows();
+    const start = Math.max(0, rows.length - MAX_SCAN);
+    for (let i = start; i < rows.length; i++) scheduleRow(rows[i]);
+    refreshStatus();
+  }
+
+  function rowsInNode(n) {
+    const out = [];
+    if (!n || n.nodeType !== 1) return out;
+    if (n.classList && n.classList.contains(LINE_CLASS)) return out;
+    if (isInMsgBox(n)) {
+      if (n.classList && n.classList.contains('msg')) out.push(n);
+      if (n.querySelectorAll) {
+        const rs = n.querySelectorAll('.msg');
+        for (let i = 0; i < rs.length; i++) if (isInMsgBox(rs[i]) && out.indexOf(rs[i]) < 0) out.push(rs[i]);
+      }
+    } else if (n.querySelectorAll) {
+      const rs = n.querySelectorAll('.msg');
+      for (let i = 0; i < rs.length; i++) if (isInMsgBox(rs[i]) && out.indexOf(rs[i]) < 0) out.push(rs[i]);
+    }
+    return out;
+  }
+
+  function startObserver() {
+    try {
+      obs = new MutationObserver((muts) => {
+        for (let i = 0; i < muts.length; i++) {
+          const added = muts[i].addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            const rows = rowsInNode(added[j]);
+            for (let k = 0; k < rows.length; k++) scheduleRow(rows[k]);
+          }
+        }
+      });
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) { noteError('观察者', e); }
+  }
+
+  /* ---- 配置修改入口（API 与面板共用） ---- */
+  function setEnabled(on) {
+    store.conf.enabled = !!on;
+    saveStore();
+    if (!store.conf.enabled) {
+      clearAllLines();
+      log('已关闭翻译');
+    } else {
+      rescanAll();
+      log('已开启翻译 → ' + store.conf.target);
+    }
+    if (ui.setEnabledRow) ui.setEnabledRow(store.conf.enabled);
+    refreshStatus();
+  }
+  function setTarget(code) {
+    if (!isValidLang(code) || store.conf.target === code) return;
+    store.conf.target = code;
+    saveStore();
+    clearAllLines();
+    rescanAll();
+    paintChips();
+    refreshStatus();
+    log('母语 →', code);
+  }
+  function setProvider(id) {
+    if (!isProvider(id) || store.conf.provider === id) return;
+    store.conf.provider = id;
+    saveStore();
+    clearAllLines();
+    rescanAll();
+    paintProviders();
+    refreshStatus();
+    log('翻译源 →', id);
+  }
+  function setLlm(o) {
+    o = o || {};
+    if (typeof o.base === 'string') store.conf.llmBase = o.base.trim();
+    if (typeof o.key === 'string') store.conf.llmKey = o.key.trim();
+    if (typeof o.model === 'string') store.conf.llmModel = o.model.trim();
+    saveStore();
+  }
+
+  /* ---- UI ---- */
+  function toggleRow(key, label, on, onChange, compact) {
+    const row = imp('div', {
+      display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 12px',
+      cursor: 'pointer', userSelect: 'none', background: 'transparent',
+      borderBottom: compact ? 'none' : '1px solid #2a2b33',
+    });
+    row.setAttribute('data-tr-key', key);
+    const box = imp('span', {
+      width: '14px', height: '14px', borderRadius: '3px', border: '1px solid #6b7280',
+      display: 'inline-block', flexShrink: '0', background: on ? '#2b6cb0' : '#2a2b33',
+      boxShadow: on ? 'inset 0 0 0 3px #1e1f26' : 'none',
+    });
+    const text = imp('span', { fontSize: '12px', color: on ? '#e6e9ee' : '#9aa3ad', flex: '1' }, label);
+    row.appendChild(box); row.appendChild(text);
+    let state = !!on;
+    function paint() {
+      box.style.setProperty('background', state ? '#2b6cb0' : '#2a2b33', 'important');
+      box.style.setProperty('box-shadow', state ? 'inset 0 0 0 3px #1e1f26' : 'none', 'important');
+      text.style.setProperty('color', state ? '#e6e9ee' : '#9aa3ad', 'important');
+    }
+    function fire() { state = !state; paint(); onChange(state); }
+    onPress(row, fire);
+    row.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); fire(); } });
+    row.__setState = (v) => { state = !!v; paint(); };
+    paint();
+    return row;
+  }
+
+  function chip(txt, active, fn) {
+    const b = el('button', {
+      background: active ? '#2b6cb0' : '#2a2b33', color: active ? '#fff' : '#c9c9d0',
+      border: '1px solid ' + (active ? '#2b6cb0' : '#3a3b44'), borderRadius: '5px',
+      padding: '5px 8px', cursor: 'pointer', fontSize: '11px', whiteSpace: 'nowrap',
+    }, txt);
+    onPress(b, fn);
+    return b;
+  }
+
+  function buildUi() {
+    const fabPos = store.conf.fab ? clampToViewport(store.conf.fab.left, store.conf.fab.top, FAB_SIZE, FAB_SIZE) : defaultFabPos();
+    const fab = imp('div', {
+      position: 'fixed', left: fabPos.left + 'px', top: fabPos.top + 'px',
+      width: FAB_SIZE + 'px', height: FAB_SIZE + 'px', borderRadius: '50%',
+      background: '#2b6cb0', color: '#fff', fontSize: '19px', fontWeight: '700',
+      cursor: 'grab', boxShadow: '0 4px 14px rgba(0,0,0,.5)', zIndex: String(Z),
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      userSelect: 'none', touchAction: 'none',
+    }, '译');
+    fab.title = '消息翻译 v' + VERSION + '（可拖动，点击开面板）';
+    ui.fab = fab;
+
+    const panel = imp('div', {
+      position: 'fixed', left: '20px', top: '40px', width: '320px',
+      maxHeight: Math.min(600, Math.max(220, (window.innerHeight || 600) - 40)) + 'px',
+      background: '#1e1f26', borderRadius: '10px', boxShadow: '0 4px 24px rgba(0,0,0,.6)',
+      zIndex: String(Z), display: 'none', flexDirection: 'column', overflowY: 'auto',
+      overflowX: 'hidden', color: '#eee', fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
+      fontSize: '12px', boxSizing: 'border-box',
+    });
+    ui.panel = panel;
+
+    const title = imp('div', {
+      padding: '9px 12px', fontSize: '13px', fontWeight: '700', borderBottom: '1px solid #333',
+      display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'grab', userSelect: 'none',
+    });
+    title.appendChild(el('span', null, '🌐 消息翻译 v' + VERSION));
+    const closeBtn = imp('span', {
+      cursor: 'pointer', color: '#888', fontSize: '18px', lineHeight: '1', padding: '6px 10px',
+      margin: '-6px -6px -6px 0', minWidth: '34px', textAlign: 'center', flexShrink: '0',
+    }, '×');
+    closeBtn.setAttribute('data-tr-nodrag', '1');
+    onPress(closeBtn, () => closePanel());
+    title.appendChild(closeBtn);
+    panel.appendChild(title);
+
+    // 启用开关
+    const enabledRow = toggleRow('enabled', '启用翻译（自动翻非母语消息）', store.conf.enabled, (on) => setEnabled(on));
+    ui.enabledRow = enabledRow;
+    ui.setEnabledRow = (v) => enabledRow.__setState(v);
+    panel.appendChild(enabledRow);
+
+    // 母语
+    panel.appendChild(el('div', { padding: '9px 12px 4px', color: '#8a93a0', fontSize: '11px' }, '我的母语（选一个）'));
+    const chips = el('div', { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '0 12px 8px' });
+    ui.chips = chips;
+    panel.appendChild(chips);
+
+    // 翻译源
+    panel.appendChild(el('div', { padding: '8px 12px 4px', color: '#8a93a0', fontSize: '11px', borderTop: '1px solid #2a2b33' }, '翻译源'));
+    const prov = el('div', { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '0 12px 8px' });
+    ui.prov = prov;
+    panel.appendChild(prov);
+
+    // LLM 配置区
+    const llmBox = el('div', { display: 'none', padding: '0 12px 8px' });
+    ui.llmBox = llmBox;
+    function mkInput(placeholder, value, pwd) {
+      const inp = el('input', {
+        width: '100%', boxSizing: 'border-box', background: '#2a2b33', border: '1px solid #444',
+        borderRadius: '5px', color: '#eee', padding: '5px 8px', fontSize: '11px', outline: 'none', marginBottom: '5px',
+      });
+      inp.placeholder = placeholder;
+      inp.value = value || '';
+      inp.autocomplete = 'off';
+      if (pwd) inp.type = 'password';
+      ['keydown', 'keyup', 'keypress'].forEach((ev) => inp.addEventListener(ev, (e) => e.stopPropagation()));
+      llmBox.appendChild(inp);
+      return inp;
+    }
+    const inpBase = mkInput('接口地址，如 https://api.deepseek.com/v1', store.conf.llmBase, false);
+    const inpKey = mkInput('API Key（只存在本机）', store.conf.llmKey, true);
+    const inpModel = mkInput('模型，如 deepseek-chat', store.conf.llmModel, false);
+    const saveBtn = el('button', {
+      background: '#2b6cb0', color: '#fff', border: 'none', borderRadius: '5px',
+      padding: '5px 10px', cursor: 'pointer', fontSize: '11px',
+    }, '保存 LLM 配置');
+    onPress(saveBtn, () => {
+      setLlm({ base: inpBase.value, key: inpKey.value, model: inpModel.value });
+      setStatus(saveFailed ? '保存失败（存储不可用）' : 'LLM 配置已保存', saveFailed ? '#ec4141' : '#68b26d');
+      setProvider('llm');
+    });
+    llmBox.appendChild(saveBtn);
+    panel.appendChild(llmBox);
+
+    // 状态区
+    const status = el('div', { padding: '6px 12px', borderTop: '1px solid #2a2b33', color: '#999', fontSize: '11px', lineHeight: '1.5', wordBreak: 'break-all' }, '');
+    ui.status = status;
+    panel.appendChild(status);
+    const statsEl = el('div', { padding: '0 12px 8px', color: '#7f8794', fontSize: '11px', lineHeight: '1.5' }, '');
+    ui.statsEl = statsEl;
+    panel.appendChild(statsEl);
+
+    // 阻止站点手势/快捷键吃掉面板内交互（只在冒泡阶段停）
+    ['pointerdown', 'mousedown', 'click', 'dblclick', 'touchstart', 'mouseup', 'contextmenu', 'wheel'].forEach((ev) => {
+      panel.addEventListener(ev, (e) => { e.stopPropagation(); });
+    });
+
+    makeDraggable(panel, title, null, (l, t) => { store.conf.panel = { left: l, top: t }; saveStore(); });
+    makeDraggable(fab, fab, () => { togglePanel(); }, (l, t) => { store.conf.fab = { left: l, top: t }; saveStore(); });
+
+    if (!document.body) { document.addEventListener('DOMContentLoaded', attachUi, { once: true }); }
+    else attachUi();
+    function attachUi() {
+      try { document.body.appendChild(fab); document.body.appendChild(panel); } catch (e) { noteError('挂 UI', e); }
+    }
+
+    paintChips();
+    paintProviders();
+    paintLlmBox();
+    refreshStatus();
+    updateSaveTimer();
+  }
+
+  function paintChips() {
+    if (!ui.chips) return;
+    ui.chips.innerHTML = '';
+    for (let i = 0; i < LANGS.length; i++) {
+      const L = LANGS[i];
+      ui.chips.appendChild(chip(L.name, store.conf.target === L.code, () => setTarget(L.code)));
+    }
+  }
+  function paintProviders() {
+    if (!ui.prov) return;
+    ui.prov.innerHTML = '';
+    for (let i = 0; i < PROVIDERS.length; i++) {
+      const P = PROVIDERS[i];
+      ui.prov.appendChild(chip(P.name, store.conf.provider === P.id, () => { setProvider(P.id); paintLlmBox(); }));
+    }
+    paintLlmBox();
+  }
+  function paintLlmBox() {
+    if (ui.llmBox) ui.llmBox.style.display = store.conf.provider === 'llm' ? 'block' : 'none';
+  }
+  function setStatus(t, color) {
+    if (!ui.status) return;
+    ui.status.textContent = t;
+    ui.status.style.color = color || '#999';
+  }
+  let statusTimer = null;
+  function refreshStatus() {
+    if (statusTimer) return;
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      if (!ui.status || !ui.statsEl) return;
+      const c = store.conf;
+      const state = c.enabled ? '翻译中' : '已关闭';
+      let line = state + ' · 母语 ' + langName(c.target) + ' · 源 ' + providerName(c.provider);
+      if (saveFailed) line += ' · ⚠ 存盘失败';
+      ui.status.textContent = line;
+      ui.status.style.color = c.enabled ? '#9fb0c4' : '#d0a04a';
+      ui.statsEl.textContent = '已翻 ' + stats.translated + ' · 跳过 ' + stats.skipped + ' · 失败 ' + stats.failed +
+        ' · 缓存命中 ' + stats.cacheHits + ' · 队列 ' + (Q.length + inflight) +
+        (lastError ? (' · 最近错：' + lastError) : '');
+      if (ui.chips) {
+        const kids = ui.chips.children;
+        for (let i = 0; i < kids.length && i < LANGS.length; i++) {
+          const on = LANGS[i].code === c.target;
+          kids[i].style.background = on ? '#2b6cb0' : '#2a2b33';
+          kids[i].style.color = on ? '#fff' : '#c9c9d0';
+          kids[i].style.borderColor = on ? '#2b6cb0' : '#3a3b44';
+        }
+      }
+      if (ui.prov) {
+        const ps = ui.prov.children;
+        for (let i = 0; i < ps.length && i < PROVIDERS.length; i++) {
+          const on = PROVIDERS[i].id === c.provider;
+          ps[i].style.background = on ? '#2b6cb0' : '#2a2b33';
+          ps[i].style.color = on ? '#fff' : '#c9c9d0';
+          ps[i].style.borderColor = on ? '#2b6cb0' : '#3a3b44';
+        }
+      }
+    }, 60);
+  }
+  let saveTimer = null;
+  function updateSaveTimer() {
+    if (saveTimer) clearInterval(saveTimer);
+    saveTimer = setInterval(() => { try { if (store.conf.enabled) rescanAll(); } catch (e) { noteError('定时补扫', e); } }, 5000);
+  }
+
+  function placePanel() {
+    if (!ui.panel) return;
+    const p = ui.panel;
+    p.style.display = 'flex';
+    const w = 320;
+    const h = p.offsetHeight || 400;
+    const want = store.conf.panel ? { left: store.conf.panel.left, top: store.conf.panel.top }
+      : { left: (window.innerWidth || 800) - w - 20, top: Math.min(60, Math.max(8, (window.innerHeight || 600) - 400)) };
+    const pos = clampToViewport(want.left, want.top, w, h);
+    p.style.left = pos.left + 'px';
+    p.style.top = pos.top + 'px';
+  }
+  function openPanel() { if (!ui.panel) return; placePanel(); refreshStatus(); }
+  function closePanel() { if (ui.panel) ui.panel.style.display = 'none'; }
+  function togglePanel() {
+    if (!ui.panel) return;
+    if (ui.panel.style.display === 'none' || !ui.panel.style.display) openPanel(); else closePanel();
+  }
+
+  function onResize() {
+    try {
+      if (ui.fab) {
+        const p = clampToViewport(ui.fab.offsetLeft, ui.fab.offsetTop, FAB_SIZE, FAB_SIZE);
+        ui.fab.style.left = p.left + 'px'; ui.fab.style.top = p.top + 'px';
+      }
+      if (ui.panel && ui.panel.style.display !== 'none') placePanel();
+    } catch (e) { }
+  }
+
+  /* ---- 启动 ---- */
+  function boot() {
+    try {
+      loadStore();
+      buildUi();
+      startObserver();
+      rescanAll();
+      try {
+        window.addEventListener('resize', onResize);
+        window.addEventListener('orientationchange', onResize);
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
+      } catch (e) { }
+      log('v' + VERSION + ' 已加载（母语 ' + store.conf.target + '，源 ' + store.conf.provider + '，存储 ' + storageLabel() + '）');
+    } catch (e) { noteError('启动', e); }
+  }
+
+  function whenReady() {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true });
+    else boot();
+  }
+
+  /* ---- 对外接口 / 诊断 ---- */
+  function diagText() {
+    const rows = getRows();
+    const lines = [];
+    lines.push('v' + VERSION + ' · 存储 ' + storageLabel());
+    lines.push('enabled=' + store.conf.enabled + ' target=' + store.conf.target + ' provider=' + store.conf.provider);
+    lines.push('rows=' + rows.length + ' lines=' + document.querySelectorAll('.' + LINE_CLASS).length);
+    lines.push('queue=' + Q.length + ' inflight=' + inflight + ' cache=' + cache.size);
+    lines.push('translated=' + stats.translated + ' skipped=' + stats.skipped + ' failed=' + stats.failed +
+      ' requests=' + stats.requests + ' cacheHits=' + stats.cacheHits);
+    lines.push('lastError=' + (lastError || '(无)'));
+    return lines.join('\n');
+  }
+  function dumpRows() {
+    const rows = getRows();
+    const out = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      out.push({
+        text: textOfRow(r).slice(0, 80),
+        hasLine: rowHasLine(r),
+        key: r.__trKey || '',
+        lineText: rowHasLine(r) ? cleanChatText(r.querySelector('.' + LINE_CLASS).textContent || '') : '',
+      });
+    }
+    return out;
+  }
+
+  window.__IIROSE_TRANSLATE__ = {
+    version: VERSION,
+    storageMode: storageMode,
+    get conf() { return store.conf; },
+    setEnabled: setEnabled,
+    setTarget: setTarget,
+    setProvider: setProvider,
+    setLlm: setLlm,
+    translateNow: function (text) { return doTranslate(String(text || ''), store.conf.target, store.conf); },
+    rescan: rescanAll,
+    openPanel: openPanel,
+    closePanel: closePanel,
+    diagText: diagText,
+    _diag: {
+      stats: function () { return Object.assign({ queue: Q.length, inflight: inflight, cache: cache.size, lastError: lastError, rows: getRows().length }, stats); },
+      rows: dumpRows,
+      dumpRows: dumpRows,
+      text: diagText,
+      defaultFabPos: defaultFabPos,
+      cacheKeys: function () { return Array.from(cache.keys()); },
+    },
+  };
+
+  whenReady();
+})();
