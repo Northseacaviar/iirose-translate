@@ -289,13 +289,13 @@
   function cleanChatText(raw) {
     let s = String(raw == null ? '' : raw);
     s = s.replace(/[\u200b-\u200f\u202a-\u202e\ufeff]/g, '');
-    s = s.replace(/[ \t\r\n]+/g, ' ').trim();
+    s = s.replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim();
     return s;
   }
   function cleanText(raw) {
     let s = cleanChatText(raw);
     s = s.replace(/https?:\/\/\S+/gi, ' ');
-    s = s.replace(/[ \t]+/g, ' ').trim();
+    s = s.replace(/[ \t\n]+/g, ' ').trim();
     return s;
   }
 
@@ -312,19 +312,12 @@
   };
 
   function cnt(text, re) { const m = text.match(re); return m ? m.length : 0; }
-  const RE_HAN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
-  const RE_KANA = /[\u3040-\u30ff\u31f0-\u31ff]/g;
-  const RE_HANGUL = /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g;
-  const RE_CYR = /[\u0400-\u04ff]/g;
-  const RE_GREK = /[\u0370-\u03ff]/g;
-  const RE_ARAB = /[\u0600-\u06ff\u0750-\u077f]/g;
-  const RE_THAI = /[\u0e00-\u0e7f]/g;
-  const RE_DEV = /[\u0900-\u097f]/g;
-  const RE_LATIN = /[A-Za-z\u00c0-\u024f\u1e00-\u1eff]/g;
+  const RE_LATIN_WORD = /\p{Script=Latin}+(?:['’]\p{Script=Latin}+)*/gu;
 
   function latinDetect(text) {
-    const words = String(text || '').toLowerCase().match(/[a-z\u00c0-\u024f\u1e00-\u1eff]+/g) || [];
+    const words = String(text || '').toLowerCase().match(RE_LATIN_WORD) || [];
     if (!words.length) return '';
+    for (let i = 0; i < words.length; i++) words[i] = words[i].replace(/['’]/g, '');
     let best = '', bs = 0;
     for (let i = 0; i < LATIN_LANGS.length; i++) {
       const lg = LATIN_LANGS[i], set = STOP[lg];
@@ -341,23 +334,19 @@
   }
 
   function detectLang(raw) {
-    const t = String(raw || '');
-    const han = cnt(t, RE_HAN), kana = cnt(t, RE_KANA), hg = cnt(t, RE_HANGUL),
-      cyr = cnt(t, RE_CYR), gr = cnt(t, RE_GREK), ar = cnt(t, RE_ARAB),
-      th = cnt(t, RE_THAI), dev = cnt(t, RE_DEV), lat = cnt(t, RE_LATIN);
-    if (!han && !kana && !hg && !cyr && !gr && !ar && !th && !dev && !lat) return null;
-    // 混语消息按「占了最多语言单位」判定：
-    // 中日韩/泰文等按字数算，拉丁/西里尔/希腊文按词数算（避免一个 github 这种长单词顶掉一串汉字）
-    const wordCnt = (re) => { const m = t.match(re); return m ? m.length : 0; };
+    const t = String(raw || '').normalize('NFC').replace(/\p{Number}/gu, ' ');
+    const han = cnt(t, /\p{Script=Han}/gu);
+    const kana = cnt(t, /[\p{Script=Hiragana}\p{Script=Katakana}]/gu);
+    // 中日韩等按字，拉丁/西里尔/希腊文按词。平票时保留排在前面的候选。
     const cands = [
       { lang: kana > 0 ? 'ja' : 'zh', n: han + kana },
-      { lang: 'ko', n: hg },
-      { lang: 'ru', n: wordCnt(/[\u0400-\u04ff]+/g) },
-      { lang: 'el', n: wordCnt(/[\u0370-\u03ff]+/g) },
-      { lang: 'ar', n: ar },
-      { lang: 'th', n: th },
-      { lang: 'hi', n: dev },
-      { lang: 'latin', n: wordCnt(/[A-Za-z\u00c0-\u024f\u1e00-\u1eff]+/g) },
+      { lang: 'ko', n: cnt(t, /\p{Script=Hangul}/gu) },
+      { lang: 'ru', n: cnt(t, /\p{Script=Cyrillic}+/gu) },
+      { lang: 'el', n: cnt(t, /\p{Script=Greek}+/gu) },
+      { lang: 'ar', n: cnt(t, /\p{Script=Arabic}/gu) },
+      { lang: 'th', n: cnt(t, /\p{Script=Thai}/gu) },
+      { lang: 'hi', n: cnt(t, /\p{Script=Devanagari}/gu) },
+      { lang: 'latin', n: cnt(t, RE_LATIN_WORD) },
     ];
     let best = null;
     for (let i = 0; i < cands.length; i++) {
@@ -637,7 +626,20 @@
   }
   function textOfRow(h) {
     if (!h) return '';
-    return cleanChatText(h.textContent || '');
+    if (!h.querySelector('br, div, p')) return cleanChatText(h.textContent);
+    // textContent 会吞掉 br，innerText 又会按页面样式折叠文本节点内的换行。
+    let text = '';
+    function read(node) {
+      if (node.nodeType === 3) { text += node.nodeValue; return; }
+      if (node.nodeType !== 1) return;
+      if (node.tagName === 'BR') { text += '\n'; return; }
+      const block = node.tagName === 'DIV' || node.tagName === 'P';
+      if (block && text && !text.endsWith('\n')) text += '\n';
+      for (let child = node.firstChild; child; child = child.nextSibling) read(child);
+      if (block && !text.endsWith('\n')) text += '\n';
+    }
+    read(h);
+    return cleanChatText(text);
   }
   function removeRowLines(h) {
     if (!h) return;
@@ -664,6 +666,7 @@
     line.appendChild(tag);
     line.appendChild(imp('span', {
       color: col, fontSize: '12px', fontWeight: '400', fontStyle: 'normal', lineHeight: '1.5',
+      whiteSpace: 'pre-wrap',
     }, text));
     if (kind === 'err' && onRetry) onPress(line, onRetry);
     return line;
@@ -733,17 +736,30 @@
     return parseMyMemory(r.json, target);
   }
 
-  async function doTranslate(text, target, cfg) {
-    const parts = chunkText(text, 450);
-    let out = '';
-    for (let i = 0; i < parts.length; i++) {
-      const r = await requestOne(parts[i], target, cfg);
-      if (!r.ok) return r;
-      if (r.same) return { ok: true, same: true, text: '' };
-      if (r.text) out += (out ? ' ' : '') + r.text;
+  async function doTranslate(text, target, cfg, isCurrent) {
+    // 整条消息已判定语种。逐行请求，避免翻译源合并行；空行和同语片段原位保留。
+    const lines = text.split(/\r\n?|\n/);
+    let translated = false;
+    let requested = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim() || (lines.length > 1 && !/\p{Letter}/u.test(cleanText(lines[i])))) continue;
+      const parts = chunkText(lines[i], 450);
+      for (let j = 0; j < parts.length; j++) {
+        if (requested) await new Promise(resolve => setTimeout(resolve, REQ_GAP));
+        if (isCurrent && !isCurrent()) return { ok: false, error: '任务已取消' };
+        requested = true;
+        stats.requests++;
+        const r = await requestOne(parts[j], target, cfg);
+        if (!r.ok) return r;
+        if (r.same) continue;
+        if (!r.text || !r.text.trim()) return { ok: false, error: '译文为空' };
+        parts[j] = r.text.trim();
+        translated = true;
+      }
+      lines[i] = parts.join(' ');
     }
-    if (!out.trim()) return { ok: false, error: '译文为空' };
-    return { ok: true, text: out.trim() };
+    if (!translated) return { ok: true, same: true, text: '' };
+    return { ok: true, text: lines.join('\n').trim() };
   }
 
   function cacheSet(k, v) {
@@ -799,22 +815,21 @@
     if (!store.conf.enabled || !Q.length || inflight >= MAX_CONC) return;
     const job = Q.shift();
     inflight++;
-    stats.requests++;
     const fin = () => { inflight--; pump(); refreshStatus(); };
     setTimeout(() => { runJob(job).then(fin, fin); }, REQ_GAP);
     if (Q.length) setTimeout(pump, REQ_GAP);
   }
 
   async function runJob(job) {
+    const isCurrent = () => store.conf.enabled && job.row.__trKey === job.key &&
+      store.conf.provider === job.provider && store.conf.target === job.target &&
+      document.documentElement.contains(job.row);
     let res;
-    try { res = await doTranslate(job.text, job.target, job.cfg); }
+    try { res = await doTranslate(job.text, job.target, job.cfg, isCurrent); }
     catch (e) { res = { ok: false, error: (e && e.message) || '异常' }; }
-    job.row.__trQueuedKey = '';
-    if (!document.documentElement.contains(job.row)) return;
-    if (!store.conf.enabled) return;
+    if (job.row.__trQueuedKey === job.key) job.row.__trQueuedKey = '';
+    if (!isCurrent()) return;
     const cur = store.conf;
-    if (cur.provider !== job.provider || cur.target !== job.target) return;   // 配置变了，旧结果作废
-    if (job.row.__trKey !== job.key) return;
     if (res.ok && res.same) { stats.skipped++; return; }
     if (res.ok && res.text) {
       cacheSet(job.ck, { text: res.text });

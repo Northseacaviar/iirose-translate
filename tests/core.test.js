@@ -98,6 +98,12 @@ t('cleanText：去 URL、压空白、去零宽字符', () => {
   eq(L.cleanText('看这个 https://example.com/a?b=1 很好'), '看这个 很好');
   eq(L.cleanText(null), '');
 });
+t('cleanChatText：保留行与空行，统一换行符，单行与多行不共用缓存', () => {
+  const text = L.cleanChatText('  Hello   there \r\n \t\r\nGood\u200b\tmorning\rBye  ');
+  eq(text, 'Hello there\n\nGood morning\nBye');
+  const cfg = L.defaultConf();
+  ok(L.cacheKey(cfg, text) !== L.cacheKey(cfg, text.replace(/\n+/g, ' ')));
+});
 t('chunkText：短文不切，长文切到 ≤ max，拼回内容不丢', () => {
   eq(L.chunkText('短句', 450).length, 1);
   const s = 'Hello world. '.repeat(60).trim();
@@ -136,6 +142,19 @@ t('detectLang：混语消息按语言单位最多者判', () => {
   eq(L.detectLang('github就有发行版'), 'zh');          // 一个长单词不该顶掉一串汉字
   eq(L.detectLang('Привет друзья hi'), 'ru');          // 俄语 2 词 > 英语 1 词
   eq(L.detectLang('你好 hello world how are you'), 'en');  // 英文 5 词 > 汉字 2
+});
+t('混语：按整条消息判定，短语、链接和标点不干扰主语言', () => {
+  eq(L.shouldTranslate('github就有发行版', 'zh-CN'), false);
+  eq(L.shouldTranslate('github就有发行版', 'en'), true);
+  eq(L.shouldTranslate('你好\nHello how are you', 'zh-CN'), true);
+  eq(L.shouldTranslate('Hello how are you\n你好', 'en'), false);
+  eq(L.shouldTranslate('看这里\nhttps://example.com/hello/how/are/you', 'zh-CN'), false);
+  eq(L.detectLang('你好 I’m here'), 'zh'); // 2 字与 2 词持平，沿用原优先级
+  eq(L.detectLang('中文・github'), 'zh');
+  eq(L.detectLang('日本語です github'), 'ja');
+  eq(L.detectLang('你好 Здравствуйте'), 'zh');
+  eq(L.detectLang('你好 Καλημέρα'), 'zh');
+  eq(L.detectLang('× ÷ ・'), null);
 });
 t('shouldTranslate：同母语跳过、异语言翻译、无字母跳过', () => {
   eq(L.shouldTranslate('你好', 'zh-CN'), false);

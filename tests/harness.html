@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>iirose-translate 联调 harness（假 DOM + 假 fetch）</title>
 <style>body{background:#111;color:#ddd;font:13px/1.5 Consolas,monospace}pre{white-space:pre-wrap}#out{padding:8px}</style>
+<style>.msg span{white-space:normal!important}</style>
 </head>
 <body>
 <pre id="out">跑测试中…</pre>
@@ -47,6 +48,7 @@ window.fetch = function (url, opts) {
   if (url.indexOf('api.mymemory.translated.net') >= 0) {
     var q = decodeQ(url), tl = (decodeLP(url).split('|')[1] || 'zh-CN');
     if (/MULTI/.test(q)) return respond({ responseStatus: 200, responseData: { translatedText: '第一行\n第二行', detectedLanguage: 'en' } }, 200);
+    if (q === '同语') return respond({ responseStatus: 200, responseData: { translatedText: q, detectedLanguage: 'zh' } });
     if (/FAIL/i.test(q)) {
       if (window.__FAIL_LEFT__ > 0) { window.__FAIL_LEFT__--; return respond({ responseStatus: 500, responseData: { translatedText: '', responseDetails: 'SERVER ERROR' } }, 200); }
       return respond({ responseStatus: 200, responseData: { translatedText: '重试成功:' + q, detectedLanguage: 'en' } }, 200);
@@ -196,8 +198,35 @@ async function run() {
   var ml = lineOf(multiRow);
   ok(ml && ml.textContent.indexOf('\n') >= 0, '多行译文应保留换行符：' + (ml ? JSON.stringify(ml.textContent) : '无'));
   eq(getComputedStyle(ml).whiteSpace, 'pre-wrap', '多行译文容器应为 pre-wrap');
+  eq(getComputedStyle(ml.lastChild).whiteSpace, 'pre-wrap', '站点 span 样式不应压掉换行');
+  ok(ml.offsetHeight >= 2 * parseFloat(getComputedStyle(ml).lineHeight), '两行译文应实际占两行高度');
+
+  /* 5c. 整条判定，保留原文换行、空行、同语行和译文自身的换行 */
+  var mixed = addMsg('r-mixed', 'github就有发行版');
+  var multiline = addMsg('r-lines', 'Hello world\r\n\r\n同语\nGood morning');
+  await waitFor(function () { return lineOf(multiline); }, 4000, '原文多行');
+  ok(!lineOf(mixed), '中文夹长英文单词应跳过');
+  eq(lineOf(multiline).lastChild.textContent, '译:Hello world\n\n同语\n译:Good morning', '空行和同语行应留在原位置');
+  eq(multiline.querySelectorAll('.iirose-tr-line').length, 1, '多行只挂一个译文块');
+  var cachedAt = window.__CALLS__.length;
+  var withBr = addMsg('r-br', '');
+  var holder = withBr.querySelector('.msgtext');
+  holder.className = 'chatContentHolder';
+  holder.innerHTML = '<span>Hello <b>world</b><br><br>同语</span><br>Good morning';
+  var original = holder.innerHTML;
+  await waitFor(function () { return lineOf(withBr); }, 4000, 'br 多行');
+  eq(lineText(withBr), lineText(multiline), '嵌套 br 与文本换行等价');
+  eq(holder.innerHTML, original, '保留原文 DOM');
+  eq(window.__CALLS__.length, cachedAt, '等价换行的消息应命中缓存');
+  var blocks = addMsg('r-blocks', '');
+  blocks.querySelector('.msgtext').innerHTML = '<div>MULTI line text</div><div>Good night</div>';
+  await waitFor(function () { return lineOf(blocks); }, 4000, '块级多行');
+  eq(lineOf(blocks).lastChild.textContent, '第一行\n第二行\n译:Good night', '原文分行与译文换行均保留');
+  [mixed, multiline, withBr, blocks].forEach(function (row) { row.remove(); });
 
   /* 6. 关闭：译文移除、新消息不翻 */
+  var pending = addMsg('r-pending', 'Cancel first line\nCancel second line');
+  await waitFor(function () { return callsOf('Cancel%20first').length; }, 4000, '多行首个请求');
   A.setEnabled(false);
   eq(A.conf.enabled, false, 'conf.enabled 应变为 false');
   eq(document.querySelectorAll('.iirose-tr-line').length, 0, '关闭后所有译文行应移除');
@@ -206,6 +235,9 @@ async function run() {
   await sleep(700);
   ok(!lineOf(offRow), '关闭时新消息不该被翻');
   eq(window.__CALLS__.length, callsBeforeOff, '关闭时不该发翻译请求');
+  eq(callsOf('Cancel%20second').length, 0, '关闭后取消尚未发出的后续行');
+  ok(!lineOf(pending), '关闭后不应回填部分译文');
+  pending.remove();
 
   /* 7. 重新打开：行都回来（含关闭时来的那条） */
   A.setEnabled(true);
@@ -229,6 +261,8 @@ async function run() {
   await waitFor(function () { return /G译:/.test(lineText(en)); }, 5000, 'Google 源译文');
   ok(/G译:Hello world/.test(lineText(en)), 'Google 源译文不对：' + lineText(en));
   ok(callsOf('translate.googleapis.com').length > 0, '应请求过 Google 接口');
+  var googleLines = await A.translateNow('Hello\r\n\r\n123\r\nGood night');
+  eq(googleLines.text, 'G译:Hello\n\n123\nG译:Good night', 'Google 保留空行与数字行');
 
   /* 10. 换 LLM：没配置 → 报错；补配置后点重试 → 成功 */
   A.setProvider('llm');
@@ -242,6 +276,8 @@ async function run() {
   ok(llmCall && llmCall.method === 'POST', 'LLM 应走 POST');
   ok(llmCall && /"model":"test-model"/.test(llmCall.body), 'LLM body 应带模型名');
   ok(llmCall && /"content":"Hello world"/.test(llmCall.body), 'LLM body 应带原文');
+  var llmLines = await A.translateNow('Hello\nhttps://example.org\nGood morning');
+  eq(llmLines.text, 'L译:Hello\nhttps://example.org\nL译:Good morning', 'LLM 保留换行与纯链接行');
 
   /* 11. 面板：悬浮球、面板、语言 chip、点选切换 */
   var fab = document.querySelector('[data-iirose-tr-fab]');
